@@ -62,4 +62,3 @@ All contributors may need to edit shared **ports** and domain models. Agree on i
 
 The existing `docker-compose.yml`, PostgreSQL configuration, and SQL migrations in your project must be **preserved**. This starter intentionally does not replace or create a Compose file, because your current setup may already be working.
 
-Do not commit real `.env` files, private keys, credentials or production logs. Create environment-specific configuration locally from `.env.example` only if needed.
