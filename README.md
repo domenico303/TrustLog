@@ -60,5 +60,25 @@ All contributors may need to edit shared **ports** and domain models. Agree on i
 
 ## Local environment
 
-The existing `docker-compose.yml`, PostgreSQL configuration, and SQL migrations in your project must be **preserved**. This starter intentionally does not replace or create a Compose file, because your current setup may already be working.
+The V1 environment is defined in `compose.yaml` at the repository root: `db` (PostgreSQL 16, owned by `feature/database`) and `backend` (FastAPI, owned by `feature/audit-log`). The database password is a Docker secret read from `secrets/db_password.txt`, which is git-ignored and must be created locally on each machine. Write it as a single line; one final line ending (LF or CRLF) is removed and gives the same password in PostgreSQL and in the backend. The backend refuses a secret that still contains line breaks after the final one is removed (e.g. an extra empty line), because PostgreSQL would store a different password.
 
+```sh
+docker compose config --quiet
+docker compose up --build -d
+docker compose ps                 # db must be "healthy"
+```
+
+With `APP_ENV=development` the backend exposes the test route `POST /test/submissions`; the API documentation is at <http://127.0.0.1:8000/docs>. The V1 integration check and its results are recorded in `docs/v1_demo.md`. Use `docker compose logs db backend` to diagnose startup errors and `docker compose down` to stop the services while keeping the data volume.
+
+### Backend tests
+
+From `backend/`, with Python 3.12:
+
+```sh
+python -m venv .venv
+source .venv/bin/activate         # PowerShell: .\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements-dev.txt
+python -m pytest
+```
+
+The use-case and API tests use in-memory test doubles and do not need PostgreSQL.
