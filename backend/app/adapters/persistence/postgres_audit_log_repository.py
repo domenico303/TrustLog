@@ -47,7 +47,7 @@ class PostgresAuditLogRepository:
                         )
         except UniqueViolation as exc:
             if exc.diag.constraint_name == "submissions_pkey":
-                raise DuplicateSubmission() from exc
+                raise DuplicateSubmission(submission.source_id, submission.submission_id) from exc
             raise PersistenceError() from exc
         except (Error, PoolTimeout) as exc:
             raise PersistenceError() from exc
