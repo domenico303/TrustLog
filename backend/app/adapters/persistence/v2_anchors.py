@@ -101,3 +101,38 @@ class PostgresAnchorStore:
                     """,
                     (*prepared, job.block_id),
                 )
+
+    def mark_broadcast(self, job: AnchorJob, tx_hash: str) -> None:
+        with self.pool.connection() as conn:
+            with conn.transaction():
+                # Lock first so the lease check also covers time spent waiting.
+                conn.execute(
+                    "SELECT block_id FROM v2_anchors WHERE block_id = %s FOR UPDATE",
+                    (job.block_id,),
+                )
+                row = conn.execute(
+                    """
+                    SELECT tx_hash, raw_tx IS NOT NULL
+                    FROM v2_anchors
+                    WHERE block_id = %s AND status = 'pending'
+                      AND lease_id = %s AND lease_expires_at > clock_timestamp()
+                    """,
+                    (job.block_id, job.lease_id),
+                ).fetchone()
+                if row is None:
+                    raise StaleClaim(f"Inactive lease for block {job.block_id}")
+
+                stored_hash, has_raw_tx = row
+                if not has_raw_tx or stored_hash != tx_hash:
+                    raise ValueError(
+                        f"Broadcast does not match the prepared transaction for block {job.block_id}"
+                    )
+
+                conn.execute(
+                    """
+                    UPDATE v2_anchors
+                    SET broadcast_at = clock_timestamp()
+                    WHERE block_id = %s AND broadcast_at IS NULL
+                    """,
+                    (job.block_id,),
+                )

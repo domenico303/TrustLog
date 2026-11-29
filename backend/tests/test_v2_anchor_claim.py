@@ -105,5 +105,41 @@ def test_prepared_transaction_survives_takeover():
 
                 writer.save_prepared(recovered, prepared)
 
+                def broadcast_state():
+                    return setup.execute(
+                        "SELECT status, tx_hash, broadcast_at FROM v2_anchors "
+                        "WHERE block_id = %s",
+                        (recovered.block_id,),
+                    ).fetchone()
+
+                # Un hash diverso da quello preparato deve lasciare la riga intatta.
+                before = broadcast_state()
+                assert before == ("pending", prepared.tx_hash, None)
+                with pytest.raises(ValueError):
+                    writer.mark_broadcast(recovered, different.tx_hash)
+                assert broadcast_state() == before
+
+                # Il primo broadcast registra l'istante e conserva lo stato pending.
+                writer.mark_broadcast(recovered, prepared.tx_hash)
+                first_broadcast = broadcast_state()
+                assert first_broadcast[:2] == ("pending", prepared.tx_hash)
+                assert first_broadcast[2] is not None
+
+                # Una notifica ripetuta deve conservare il primo timestamp.
+                writer.mark_broadcast(recovered, prepared.tx_hash)
+                assert broadcast_state() == first_broadcast
+
+                # Stesso lease_id, ma scadenza gia' trascorsa sul clock di PostgreSQL.
+                setup.execute(
+                    "UPDATE v2_anchors "
+                    "SET lease_expires_at = clock_timestamp() - interval '1 second' "
+                    "WHERE block_id = %s",
+                    (recovered.block_id,),
+                )
+                with pytest.raises(StaleClaim):
+                    writer.mark_broadcast(recovered, prepared.tx_hash)
+                assert broadcast_state() == first_broadcast
+
+
         finally:
             setup.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
