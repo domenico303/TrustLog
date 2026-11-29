@@ -3,7 +3,7 @@ from uuid import uuid4
 
 from psycopg_pool import ConnectionPool
 
-from app.domain.v2 import AnchorJob, PreparedTx
+from app.domain.v2 import AnchorJob, PreparedTx, StaleClaim
 
 
 LEASE_DURATION = timedelta(seconds=60)
@@ -55,3 +55,49 @@ class PostgresAnchorStore:
                     prepared = PreparedTx(chain_id, contract, nonce, tx_hash, raw_tx)
 
                 return AnchorJob(block_id, block_hash, attempts, prepared, lease_id)
+
+    def save_prepared(self, job: AnchorJob, attempt: PreparedTx) -> None:
+        with self.pool.connection() as conn:
+            with conn.transaction():
+                row = conn.execute(
+                    """
+                    SELECT chain_id, contract_address, tx_nonce, tx_hash, raw_tx
+                    FROM v2_anchors
+                    WHERE block_id = %s
+                    FOR UPDATE
+                    """,
+                    (job.block_id,),
+                ).fetchone()
+
+                # Check the deadline after acquiring the row lock.
+                active = conn.execute(
+                    """
+                    SELECT 1 FROM v2_anchors
+                    WHERE block_id = %s AND status = 'pending'
+                      AND lease_id = %s AND lease_expires_at > clock_timestamp()
+                    """,
+                    (job.block_id, job.lease_id),
+                ).fetchone()
+                if row is None or active is None:
+                    raise StaleClaim(f"Inactive lease for block {job.block_id}")
+
+                prepared = (
+                    attempt.chain_id, attempt.contract, attempt.nonce,
+                    attempt.tx_hash, attempt.raw_tx,
+                )
+                if row == prepared:
+                    return
+                if any(value is not None for value in row):
+                    raise ValueError(
+                        f"A different or incomplete transaction is stored for block {job.block_id}"
+                    )
+
+                conn.execute(
+                    """
+                    UPDATE v2_anchors
+                    SET chain_id = %s, contract_address = %s, tx_nonce = %s,
+                        tx_hash = %s, raw_tx = %s
+                    WHERE block_id = %s
+                    """,
+                    (*prepared, job.block_id),
+                )

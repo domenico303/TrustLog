@@ -5,13 +5,16 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import psycopg
+import pytest
+
+from app.domain.v2 import PreparedTx, StaleClaim
 from psycopg import sql
 from psycopg_pool import ConnectionPool
 
 from app.adapters.persistence.v2_anchors import PostgresAnchorStore
 
 
-def test_claim_is_exclusive_until_lease_expires():
+def test_prepared_transaction_survives_takeover():
     migration = Path(__file__).resolve().parents[2] / "database/migrations/002_v2.sql"
     schema = "claim_test_" + uuid4().hex
     now = datetime.now(timezone.utc)
@@ -66,11 +69,41 @@ def test_claim_is_exclusive_until_lease_expires():
                 assert second_worker.claim_due(now + timedelta(seconds=59)) is None
 
                 # Alla scadenza esatta lo stesso blocco torna disponibile.
+                prepared = PreparedTx(
+                    chain_id=11155111,
+                    contract="0x" + "12" * 20,
+                    nonce=7,
+                    tx_hash="0x" + "ab" * 32,
+                    raw_tx=b"signed-test-transaction",
+                )
+                # Use a fresh connection for the first lease holder.
+                writer = PostgresAnchorStore(pool)
+                writer.save_prepared(first_job, prepared)
+                writer.save_prepared(first_job, prepared)
+
+                different = PreparedTx(
+                    chain_id=prepared.chain_id,
+                    contract=prepared.contract,
+                    nonce=8,
+                    tx_hash="0x" + "cd" * 32,
+                    raw_tx=b"different-test-transaction",
+                )
+                with pytest.raises(ValueError):
+                    writer.save_prepared(first_job, different)
+
                 recovered = second_worker.claim_due(now + timedelta(seconds=60))
                 assert recovered is not None
                 assert recovered.block_id == first_job.block_id
                 assert recovered.block_hash == first_job.block_hash
                 assert recovered.lease_id != first_job.lease_id
                 assert recovered.attempts == 0
+                assert recovered.prepared == prepared
+
+                # Even an identical retry must be refused with the old lease.
+                with pytest.raises(StaleClaim):
+                    writer.save_prepared(first_job, prepared)
+
+                writer.save_prepared(recovered, prepared)
+
         finally:
             setup.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
