@@ -136,3 +136,57 @@ class PostgresAnchorStore:
                     """,
                     (job.block_id,),
                 )
+
+    def confirm(self, job: AnchorJob, tx_hash: str) -> None:
+        with self.pool.connection() as conn:
+            with conn.transaction():
+                # Use the same lock order as acquisition: chain state first.
+                state = conn.execute(
+                    "SELECT last_block_id FROM v2_chain_state "
+                    "WHERE singleton FOR UPDATE"
+                ).fetchone()
+                if state is None:
+                    raise RuntimeError("Missing V2 chain state")
+
+                conn.execute(
+                    "SELECT block_id FROM v2_anchors WHERE block_id = %s FOR UPDATE",
+                    (job.block_id,),
+                )
+                row = conn.execute(
+                    """
+                    SELECT tx_hash, raw_tx IS NOT NULL
+                    FROM v2_anchors
+                    WHERE block_id = %s AND status = 'pending'
+                      AND lease_id = %s AND lease_expires_at > clock_timestamp()
+                    """,
+                    (job.block_id, job.lease_id),
+                ).fetchone()
+                if row is None:
+                    raise StaleClaim(f"Inactive lease for block {job.block_id}")
+
+                stored_hash, has_raw_tx = row
+                if not has_raw_tx or stored_hash != tx_hash:
+                    raise ValueError(
+                        f"Confirmation does not match the prepared transaction for block {job.block_id}"
+                    )
+                if state[0] != job.block_id:
+                    raise ValueError(f"Block {job.block_id} is not the current chain head")
+
+                conn.execute(
+                    """
+                    UPDATE v2_anchors
+                    SET status = 'confirmed', confirmed_at = clock_timestamp(),
+                        lease_id = NULL, lease_expires_at = NULL, last_error = NULL
+                    WHERE block_id = %s
+                    """,
+                    (job.block_id,),
+                )
+                conn.execute(
+                    """
+                    UPDATE v2_chain_state
+                    SET acquisition_open = NOT EXISTS (
+                        SELECT 1 FROM v2_anchors WHERE status <> 'confirmed'
+                    )
+                    WHERE singleton
+                    """
+                )

@@ -141,5 +141,48 @@ def test_prepared_transaction_survives_takeover():
                 assert broadcast_state() == first_broadcast
 
 
+
+                # Riproduce lo stato lasciato da insert: blocco in testa e gate chiuso.
+                setup.execute(
+                    "UPDATE v2_chain_state SET last_block_id = %s, "
+                    "acquisition_open = FALSE WHERE singleton",
+                    (recovered.block_id,),
+                )
+
+                def confirmation_state():
+                    return setup.execute(
+                        """
+                        SELECT a.status, a.confirmed_at, a.lease_id,
+                               a.lease_expires_at, s.acquisition_open
+                        FROM v2_anchors AS a
+                        JOIN v2_chain_state AS s ON s.last_block_id = a.block_id
+                        WHERE s.singleton AND a.block_id = %s
+                        """,
+                        (recovered.block_id,),
+                    ).fetchone()
+
+                before = confirmation_state()
+                assert before[0] == "pending" and before[1] is None
+                assert before[4] is False
+                with pytest.raises(StaleClaim):
+                    writer.confirm(recovered, prepared.tx_hash)
+                assert confirmation_state() == before
+
+                current = writer.claim_due(datetime.now(timezone.utc))
+                assert current is not None
+                assert current.prepared == prepared
+                before = confirmation_state()
+                with pytest.raises(ValueError):
+                    writer.confirm(current, different.tx_hash)
+                assert confirmation_state() == before
+
+                writer.confirm(current, prepared.tx_hash)
+                status, confirmed_at, lease_id, expires_at, gate = confirmation_state()
+                assert status == "confirmed"
+                assert confirmed_at is not None
+                assert lease_id is None and expires_at is None
+                assert gate is True
+                assert writer.claim_due(datetime.now(timezone.utc)) is None
+
         finally:
             setup.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
