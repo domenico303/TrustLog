@@ -222,3 +222,41 @@ class PostgresAnchorStore:
                 ).fetchone()
                 if row is None:
                     raise StaleClaim(f"Inactive lease for block {job.block_id}")
+
+    def suspend(self, job: AnchorJob, reason: str) -> None:
+        if not reason.strip():
+            raise ValueError("Suspension reason must not be empty")
+
+        with self.pool.connection() as conn:
+            with conn.transaction():
+                # Follow the lock order used by confirm: chain state, then anchor.
+                state = conn.execute(
+                    "SELECT singleton FROM v2_chain_state WHERE singleton FOR UPDATE"
+                ).fetchone()
+                if state is None:
+                    raise RuntimeError("Missing V2 chain state")
+
+                conn.execute(
+                    "SELECT block_id FROM v2_anchors WHERE block_id = %s FOR UPDATE",
+                    (job.block_id,),
+                )
+                suspended = conn.execute(
+                    """
+                    UPDATE v2_anchors
+                    SET status = 'failed',
+                        last_error = %s,
+                        lease_id = NULL,
+                        lease_expires_at = NULL
+                    WHERE block_id = %s AND status = 'pending'
+                      AND lease_id = %s
+                      AND lease_expires_at > clock_timestamp()
+                    RETURNING block_id
+                    """,
+                    (reason, job.block_id, job.lease_id),
+                ).fetchone()
+                if suspended is None:
+                    raise StaleClaim(f"Inactive lease for block {job.block_id}")
+
+                conn.execute(
+                    "UPDATE v2_chain_state SET acquisition_open = FALSE WHERE singleton"
+                )

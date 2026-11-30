@@ -11,7 +11,8 @@ from app.adapters.persistence.v2_anchors import PostgresAnchorStore
 from app.domain.v2 import PreparedTx, StaleClaim
 
 
-def test_retry_waits_until_due_and_stops_after_five_failures():
+@pytest.mark.parametrize("operation", ["retry", "suspend"])
+def test_anchor_failure_handling(operation):
     migration = Path(__file__).resolve().parents[2] / "database/migrations/002_v2.sql"
     schema = "retry_test_" + uuid4().hex
     prepared = PreparedTx(
@@ -56,6 +57,43 @@ def test_retry_waits_until_due_and_stops_after_five_failures():
                 job = store.claim_due(now)
                 assert job is not None and job.attempts == 0
                 store.save_prepared(job, prepared)
+
+                if operation == "suspend":
+                    # Force lease expiry using the PostgreSQL clock.
+                    setup.execute(
+                        "UPDATE v2_anchors SET lease_expires_at = "
+                        "clock_timestamp() - interval '1 second' WHERE block_id = 1"
+                    )
+                    with pytest.raises(StaleClaim):
+                        store.suspend(job, "expired worker")
+
+                    assert setup.execute(
+                        "SELECT status, last_error FROM v2_anchors WHERE block_id = 1"
+                    ).fetchone() == ("pending", None)
+
+                    current = store.claim_due(datetime.now(timezone.utc))
+                    assert current is not None and current.prepared == prepared
+                    assert current.lease_id != job.lease_id
+
+                    reason = "on-chain hash mismatch"
+                    store.suspend(current, reason)
+
+                    row = setup.execute(
+                        """
+                        SELECT status, last_error, attempts, lease_id,
+                               lease_expires_at, tx_hash, raw_tx
+                        FROM v2_anchors WHERE block_id = 1
+                        """
+                    ).fetchone()
+                    assert row == (
+                        "failed", reason, 0, None, None,
+                        prepared.tx_hash, prepared.raw_tx,
+                    )
+                    assert setup.execute(
+                        "SELECT acquisition_open FROM v2_chain_state WHERE singleton"
+                    ).fetchone() == (False,)
+                    assert store.claim_due(now + timedelta(days=1)) is None
+                    return
 
                 for attempt in range(1, 6):
                     due = now + timedelta(seconds=30)
