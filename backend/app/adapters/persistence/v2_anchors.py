@@ -190,3 +190,35 @@ class PostgresAnchorStore:
                     WHERE singleton
                     """
                 )
+
+    def retry_at(self, job: AnchorJob, when: datetime, reason: str) -> None:
+        if when.utcoffset() is None:
+            raise ValueError("Retry time must include a timezone")
+        if not reason.strip():
+            raise ValueError("Retry reason must not be empty")
+
+        with self.pool.connection() as conn:
+            with conn.transaction():
+                conn.execute(
+                    "SELECT block_id FROM v2_anchors WHERE block_id = %s FOR UPDATE",
+                    (job.block_id,),
+                )
+                row = conn.execute(
+                    """
+                    UPDATE v2_anchors
+                    SET attempts = attempts + 1,
+                        status = CASE WHEN attempts + 1 >= 5
+                                      THEN 'failed' ELSE 'pending' END,
+                        next_attempt_at = %s,
+                        last_error = %s,
+                        lease_id = NULL,
+                        lease_expires_at = NULL
+                    WHERE block_id = %s AND status = 'pending'
+                      AND lease_id = %s
+                      AND lease_expires_at > clock_timestamp()
+                    RETURNING attempts
+                    """,
+                    (when, reason, job.block_id, job.lease_id),
+                ).fetchone()
+                if row is None:
+                    raise StaleClaim(f"Inactive lease for block {job.block_id}")
