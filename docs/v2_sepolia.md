@@ -21,7 +21,7 @@ Documentazione operativa e verbale del branch `feature/blockchain` (Guida Operat
 
 | Variabile | Obbligatoria | Uso |
 |---|---|---|
-| `SEPOLIA_RPC_URL` | Sì (deploy / live) | Endpoint JSON-RPC di Ethereum Sepolia (`chain_id = 11155111`) |
+| `SEPOLIA_RPC_URL` oppure `SEPOLIA_RPC_URL_FILE` | Sì (deploy / live) | Endpoint JSON-RPC di Ethereum Sepolia (`chain_id = 11155111`) |
 | `TRUSTLOG_CONTRACT_ADDRESS` | Sì (adapter / check) | Indirizzo del contratto `TrustLogAnchor` distribuito |
 | `SEPOLIA_PRIVATE_KEY` oppure `SEPOLIA_PRIVATE_KEY_FILE` | Solo per scrittura (`prepare` / `deploy`) | Chiave privata del wallet dedicato autorizzato; **non richiesta** in sola lettura (`SepoliaAnchorGateway.from_env(read_only=True)`) |
 | `TRUSTLOG_CHAIN_ID` | No (default `11155111`) | Chain ID atteso e verificato prima di preparare/inviare |
@@ -259,16 +259,32 @@ Ambiente locale: Linux, Node.js `v22.23.1`, Hardhat `2.22.19`, `solc 0.8.24`, Py
 
 ## 6. Prova live su Ethereum Sepolia
 
-- **Stato attuale**: `PENDING` — test offline completati; in attesa di eseguire `deploy:sepolia` e `test_live_sepolia_anchor_and_readback` con `SEPOLIA_RPC_URL` e wallet di test Sepolia forniti a runtime. Un esito sul simulatore copre soltanto la parte offline e non sostituisce la prova reale su Sepolia.
+- **Stato attuale**: `SUPERATA` (`2026-12-01`) — distribuzione dedicata ai test su Ethereum Sepolia, ancoraggio del blocco `1` con `0x11` × 32, verifica di 2 conferme, controllo del `blockHash` della receipt e rilettura on-chain verificata anche in modalità `read_only=True` (senza chiave privata).
+- **Comando eseguito (da `backend/`)**:
+  ```bash
+  TRUSTLOG_RUN_SEPOLIA_LIVE=1 \
+  SEPOLIA_RPC_URL_FILE=../secrets/sepolia_rpc.txt \
+  TRUSTLOG_CONTRACT_ADDRESS=0xf5b1E260B4ea3A9702f2AcE908f6666035a28038 \
+  SEPOLIA_PRIVATE_KEY_FILE=../secrets/sepolia_key.txt \
+  python -m pytest -ra -s tests/test_v2_gateway.py -k test_live_sepolia_anchor_and_readback
+  ```
+- **Esito**: `1 passed, 12 deselected in 34.43s`.
 
-| Campo | Valore osservato (da compilare dopo la prova live) |
+| Campo | Valore osservato su Ethereum Sepolia |
 |---|---|
-| Rete / Chain ID | `Sepolia / 11155111` |
+| Rete / Chain ID | `Ethereum Sepolia / 11155111` |
 | Versione contratto | `2.0.0` |
-| Indirizzo contratto (test) | `PENDING` |
-| Tx di deploy | `PENDING` |
+| Indirizzo contratto (test) | `0xf5b1E260B4ea3A9702f2AcE908f6666035a28038` |
+| Account autorizzato (`authorizedWriter`) | `0x8AFFE73bEC818b720f023A4c1f450F431C35087e` |
+| Tx di deploy | `0x7c9618ab24874511cf5ab2d18231243d936e71caad020a522cc3f717d8ee2a31` (blocco `12251573`) |
 | `block_id` | `1` |
 | `block_hash` atteso | `0x1111111111111111111111111111111111111111111111111111111111111111` |
-| `tx_hash` ancoraggio | `PENDING` |
-| Altezza blocco / conferme | `PENDING` |
-| Valore riletto (`read_hash(1)`) | `PENDING` |
+| `tx_hash` ancoraggio | `0x741cb6ceacfe0df6943fc5ba4082c508668c0e510a4384f73e678625f110121d` |
+| Altezza blocco / conferme | Blocco inclusione `12251579`, verificato al blocco `12251580` (`2` conferme) |
+| Valore riletto (`read_hash(1)`) | `0x1111111111111111111111111111111111111111111111111111111111111111` |
+| `last_anchored_id()` | `1` |
+| Link Etherscan (contratto) | https://sepolia.etherscan.io/address/0xf5b1E260B4ea3A9702f2AcE908f6666035a28038 |
+| Link Etherscan (tx deploy) | https://sepolia.etherscan.io/tx/0x7c9618ab24874511cf5ab2d18231243d936e71caad020a522cc3f717d8ee2a31 |
+| Link Etherscan (tx blocco 1) | https://sepolia.etherscan.io/tx/0x741cb6ceacfe0df6943fc5ba4082c508668c0e510a4384f73e678625f110121d |
+
+> Nota per la demo integrata V2: per la demo con il database reale distribuire un'istanza separata del contratto (`npm run deploy:sepolia`) così `lastAnchoredId` riparte da `0` in modo coerente con i blocchi creati dal backend.

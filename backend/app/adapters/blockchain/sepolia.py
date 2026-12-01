@@ -290,9 +290,13 @@ class SepoliaAnchorGateway(RecoverableBlockchainGatewayPort):
     @classmethod
     def from_env(cls, *, read_only: bool = False) -> SepoliaAnchorGateway:
         rpc_url = os.environ.get("SEPOLIA_RPC_URL", "").strip()
+        if not rpc_url:
+            rpc_file = os.environ.get("SEPOLIA_RPC_URL_FILE", "").strip()
+            if rpc_file:
+                rpc_url = _read_secret_file(rpc_file)
         contract_address = os.environ.get("TRUSTLOG_CONTRACT_ADDRESS", "").strip()
         if not rpc_url:
-            raise ValueError("SEPOLIA_RPC_URL is required")
+            raise ValueError("SEPOLIA_RPC_URL or SEPOLIA_RPC_URL_FILE is required")
         if not contract_address:
             raise ValueError("TRUSTLOG_CONTRACT_ADDRESS is required")
 

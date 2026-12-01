@@ -33,7 +33,22 @@ function readPrivateKeyFromEnv() {
   return null;
 }
 
-const sepoliaRpcUrl = (process.env.SEPOLIA_RPC_URL || "").trim();
+function readRpcUrlFromEnv() {
+  const direct = (process.env.SEPOLIA_RPC_URL || "").trim();
+  if (direct) {
+    return direct;
+  }
+  const rpcFile = (process.env.SEPOLIA_RPC_URL_FILE || "").trim();
+  if (rpcFile && fs.existsSync(rpcFile)) {
+    const content = fs.readFileSync(rpcFile, "utf8").trim();
+    if (content) {
+      return content;
+    }
+  }
+  return "";
+}
+
+const sepoliaRpcUrl = readRpcUrlFromEnv();
 const sepoliaPrivateKey = readPrivateKeyFromEnv();
 
 const networks = {

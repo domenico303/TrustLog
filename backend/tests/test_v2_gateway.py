@@ -655,3 +655,23 @@ def test_live_sepolia_anchor_and_readback() -> None:
     read_back = gateway.read_hash(next_block_id)
     assert read_back == expected_hash
     assert gateway.last_anchored_id() >= next_block_id
+
+    receipt = gateway._w3.eth.get_transaction_receipt(tx_hash)
+    receipt_block = int(receipt["blockNumber"])
+    latest_block = int(gateway._w3.eth.block_number)
+    confirmations = latest_block - receipt_block + 1
+    assert confirmations >= gateway.required_confirmations
+
+    live_summary = {
+        "chain_id": gateway.chain_id,
+        "contract_address": gateway.contract_address,
+        "block_id": next_block_id,
+        "expected_hash": "0x" + expected_hash.hex(),
+        "tx_hash": tx_hash,
+        "receipt_block_number": receipt_block,
+        "latest_block_number": latest_block,
+        "confirmations": confirmations,
+        "read_back_hash": "0x" + read_back.hex(),
+        "last_anchored_id": gateway.last_anchored_id(),
+    }
+    print("\nSEPOLIA_LIVE_RESULT=" + json.dumps(live_summary, indent=2))
