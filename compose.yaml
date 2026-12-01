@@ -27,9 +27,21 @@ services:
       PGPORT: "5432"
       PGDATABASE: trustlog
       PGUSER: trustlog
-      APP_ENV: development
+      # V2 profile: the unauthenticated V1 test route is not registered.
+      APP_ENV: production
+      TRUSTLOG_SOURCE_ID: pam-demo
+      TRUSTLOG_ADAPTERS: postgres
+      TRUSTLOG_EVIDENCE_FACTORY: app.adapters.cryptography.v2:build_evidence_service
+      TRUSTLOG_GATEWAY_FACTORY: app.adapters.blockchain.sepolia:build_anchor_gateway
+      TRUSTLOG_WORKER: "on"
+      TRUSTLOG_COOKIE_SECURE: "true"
+      # Variables of feature/security (AES key, Ed25519 pair) and feature/blockchain
+      # (Sepolia RPC, contract address, wallet): names provided by those branches.
     secrets:
       - db_password
+      - source_api_key
+      # - <security key secrets>
+      # - <blockchain wallet / RPC secrets>
     ports:
       - "127.0.0.1:8000:8000"
 
@@ -39,3 +51,5 @@ volumes:
 secrets:
   db_password:
     file: ./secrets/db_password.txt
+  source_api_key:
+    file: ./secrets/source_api_key.txt

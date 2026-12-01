@@ -5,3 +5,10 @@ fastapi==0.165.0
 uvicorn==0.54.0
 psycopg[binary,pool]==3.3.9
 psycopg-pool==3.3.3
+# V2 (feature/audit-log): HTML login form, Argon2id passwords.
+python-multipart==0.0.34
+argon2-cffi==25.1.0
+# V2 adapters of feature/security and feature/blockchain: align the versions with
+# the ones used in app/adapters/cryptography/v2.py and app/adapters/blockchain/sepolia.py.
+cryptography==50.0.2
+web3==8.0.0
