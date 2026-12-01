@@ -159,8 +159,8 @@ def open_pool(connection_kwargs: Mapping[str, Any], max_size: int = 4):
 # ---------------------------------------------------------------------------- V2
 
 DEFAULT_SOURCE_KEY_FILE = "/run/secrets/source_api_key"
-DEFAULT_EVIDENCE_FACTORY = "app.adapters.cryptography.v2:build_evidence_service"
-DEFAULT_GATEWAY_FACTORY = "app.adapters.blockchain.sepolia:build_anchor_gateway"
+DEFAULT_EVIDENCE_FACTORY = "app.infrastructure.bootstrap:build_evidence_service"
+DEFAULT_GATEWAY_FACTORY = "app.infrastructure.bootstrap:build_anchor_gateway"
 V2_POOL_MAX_SIZE = 10
 
 
@@ -264,6 +264,40 @@ class V2Ports:
     evidence: EvidenceService
     gateway: AnchorGateway | None
     anchor_info: AnchorInfoQuery | None = None
+
+
+def build_anchor_gateway():
+    import os
+
+    from app.adapters.blockchain.sepolia import SepoliaAnchorGateway
+
+    settings = V2Settings.from_environ(os.environ)
+    return SepoliaAnchorGateway.from_env(read_only=not settings.worker)
+
+
+def build_evidence_service():
+    import os
+    from pathlib import Path
+
+    from app.adapters.cryptography.v2 import KeyStoreAdapter
+
+    def read_key(variable: str, filename: str) -> bytes:
+        path = Path(os.environ.get(variable, f"/run/secrets/{filename}"))
+        raw = path.read_bytes()
+        if len(raw) == 32:
+            return raw
+
+        # A text file may end in a newline. Preserve binary keys exactly.
+        encoded = raw.rstrip(b"\r\n")
+        if len(encoded) == 64 and all(c in b"0123456789abcdefABCDEF" for c in encoded):
+            return bytes.fromhex(encoded.decode("ascii"))
+        raise ValueError(f"{variable}: expected 32 raw bytes or 64 hex digits")
+
+    return KeyStoreAdapter(
+        aes_key=read_key("TRUSTLOG_AES_KEY_FILE", "aes_key"),
+        signing_seed=read_key("TRUSTLOG_SIGNING_SEED_FILE", "signing_seed"),
+        trusted_public_key=read_key("TRUSTLOG_TRUSTED_PUBLIC_KEY_FILE", "trusted_public_key"),
+    )
 
 
 def postgres_ports(settings: V2Settings, pool) -> V2Ports:
