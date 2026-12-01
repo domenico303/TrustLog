@@ -55,6 +55,20 @@ Lo script `deploy.js` verifica automaticamente `chain_id == 11155111`, saldo > 0
 
 > Per i test isolati usare una distribuzione del contratto dedicata ai test; per la demo integrata usare una distribuzione separata coerente con i checkpoint del database.
 
+### Verifica automatica unica (Windows PowerShell / Linux)
+
+Per verificare in un solo comando kit condiviso, test V1/V2 offline del gateway e test Solidity Hardhat:
+
+```bash
+python blockchain/scripts/verify_blockchain_v2.py
+```
+
+Per includere anche la verifica **live in sola lettura su Ethereum Sepolia** del blocco `1` ancorato sul contratto di test (non richiede alcuna chiave privata):
+
+```bash
+python blockchain/scripts/verify_blockchain_v2.py --sepolia-readonly
+```
+
 ### Test Python dell'adapter (da `backend/`, Python 3.12)
 
 ```bash
@@ -254,7 +268,9 @@ Ambiente locale: Linux, Node.js `v22.23.1`, Hardhat `2.22.19`, `solc 0.8.24`, Py
 | Kit condiviso V2 | `python -m unittest discover -s tests -p test_v2_shared_contract.py -v` | `3 passed` (`OK`) |
 | Contratto Solidity (nodo locale) | `npm --prefix blockchain test` | `5 passing` (inizializzazione, sequenza + evento + lettura esterna, ID duplicato, account non autorizzato, ID non sequenziale e hash zero) |
 | Deploy locale Hardhat | `npm --prefix blockchain run deploy:local` | OK (`chain_id=31337`, `contract_version=2.0.0`, `last_anchored_id=0`) |
-| Adapter V2 offline (`sepolia.py`) | `python -m pytest -ra tests/test_v2_gateway.py` | `12 passed, 1 skipped` (skip volontario del test live Sepolia) |
+| Adapter V2 offline (`sepolia.py`) | `python -m pytest -ra tests/test_v2_gateway.py` | `12 passed, 2 skipped` (skip volontario dei 2 test live Sepolia: read-only e scrittura) |
+| Verifica unica automatica | `python blockchain/scripts/verify_blockchain_v2.py` | `ALL CHECKS PASSED` (3 kit + 17 pytest V1/V2 + 5 Hardhat Solidity) |
+| Verifica live read-only Sepolia (senza chiave privata) | `python blockchain/scripts/verify_blockchain_v2.py --sepolia-readonly` | `1 passed` (verifica `chain_id=11155111`, bytecode, `last_anchored_id>=1`, `read_hash(1)` e `status(tx)=="confirmed"`) |
 | Regressione V1 + V2 (senza DB PG) | `python -m pytest -ra tests/test_v2_gateway.py tests/test_blockchain_gateway_contract.py tests/test_v2_shared_contract.py tests/test_evidence_format.py tests/test_register_log.py tests/test_acquisition_api.py tests/test_bootstrap.py` | `138 passed, 1 skipped` |
 
 ## 6. Prova live su Ethereum Sepolia

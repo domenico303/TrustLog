@@ -622,6 +622,41 @@ def test_embedded_abi_matches_compiled_contract_abi() -> None:
         assert TRUSTLOG_ANCHOR_ABI == compiled_abi
 
 
+DEFAULT_TEST_SEPOLIA_CONTRACT = "0xf5b1E260B4ea3A9702f2AcE908f6666035a28038"
+DEFAULT_TEST_SEPOLIA_TX_HASH = (
+    "0x741cb6ceacfe0df6943fc5ba4082c508668c0e510a4384f73e678625f110121d"
+)
+
+
+@pytest.mark.skipif(
+    os.environ.get("TRUSTLOG_RUN_SEPOLIA_READONLY") != "1",
+    reason=(
+        "Voluntary live read-only Sepolia verification disabled. Set "
+        "TRUSTLOG_RUN_SEPOLIA_READONLY=1 and SEPOLIA_RPC_URL (or "
+        "SEPOLIA_RPC_URL_FILE) to verify the deployed test anchor without a private key."
+    ),
+)
+def test_live_sepolia_readonly_verify_anchored_block() -> None:
+    os.environ.setdefault("TRUSTLOG_CONTRACT_ADDRESS", DEFAULT_TEST_SEPOLIA_CONTRACT)
+    expected_block_id = int(os.environ.get("TRUSTLOG_VERIFY_BLOCK_ID", "1"))
+    expected_hash = bytes.fromhex(
+        os.environ.get("TRUSTLOG_VERIFY_BLOCK_HASH", "11" * 32).removeprefix("0x")
+    )
+    expected_tx_hash = os.environ.get(
+        "TRUSTLOG_VERIFY_TX_HASH", DEFAULT_TEST_SEPOLIA_TX_HASH
+    )
+
+    gateway = SepoliaAnchorGateway.from_env(read_only=True)
+    assert gateway.wallet_address is None
+
+    env_info = gateway.verify_environment()
+    assert env_info["chain_id"] == SEPOLIA_CHAIN_ID
+    assert env_info["bytecode_length"] > 0
+    assert gateway.last_anchored_id() >= expected_block_id
+    assert gateway.read_hash(expected_block_id) == expected_hash
+    assert gateway.status(expected_tx_hash) == AnchorStatus.CONFIRMED
+
+
 @pytest.mark.skipif(
     os.environ.get("TRUSTLOG_RUN_SEPOLIA_LIVE") != "1",
     reason=(
