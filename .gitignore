@@ -7,7 +7,7 @@
 *.p12
 *.pfx
 secrets/
-
+/secrets/
 # Python
 __pycache__/
 *.py[cod]
