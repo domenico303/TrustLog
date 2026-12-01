@@ -1,0 +1,20 @@
+{
+  "name": "trustlog-blockchain",
+  "version": "2.0.0",
+  "private": true,
+  "description": "TrustLogAnchor Solidity contract, deployment scripts, and local tests for TrustLog Chain V2",
+  "scripts": {
+    "compile": "node scripts/compile.js",
+    "test": "hardhat test",
+    "deploy:local": "hardhat run scripts/deploy.js --network hardhat",
+    "deploy:sepolia": "hardhat run scripts/deploy.js --network sepolia",
+    "check:sepolia": "hardhat run scripts/check_sepolia.js --network sepolia"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-ethers": "^3.0.8",
+    "chai": "^4.5.0",
+    "ethers": "^6.13.5",
+    "hardhat": "^2.22.19",
+    "solc": "0.8.24"
+  }
+}
