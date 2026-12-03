@@ -1,0 +1,7 @@
+{
+  "source_id":"pam-demo",
+  "confirmed":{"block_id":1,"submission_id":"v2-001","source_id":"pam-demo","event_count":2,"anchor_status":"confirmed","confirmed_at":"2026-12-01T10:00:00Z","reason":null},
+  "failed":{"block_id":2,"submission_id":"v3-demo","source_id":"pam-demo","event_count":2,"anchor_status":"failed","confirmed_at":null,"reason":"RPC indisponibile dopo cinque tentativi"},
+  "events":[{"block_id":1,"position":0,"event_id":"e1"},{"block_id":1,"position":1,"event_id":"e2"}],
+  "inconclusive":{"report_id":"demo-offline","scope":"full","mode":"ordinary","range":{"first":1,"last":1},"source_id":"pam-demo","admin_id":1,"checked_at":"2026-12-01T10:05:00Z","selection":[{"block_id":1,"position":0}],"levels":{"L1":"passed","L2":"passed","L3":"inconclusive"},"coverage":{"expected_ids":[],"examined_ids":[1],"missing_ids":[],"unchecked_ids":[1]},"chain_view":null,"findings":[{"level":3,"verdict":"inconclusive","code":"rpc_unavailable","block_id":1,"position":null}]}
+}
