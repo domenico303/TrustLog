@@ -1,0 +1,89 @@
+diff --git a/backend/app/infrastructure/bootstrap.py b/backend/app/infrastructure/bootstrap.py
+index b04966b..4652597 100644
+--- a/backend/app/infrastructure/bootstrap.py
++++ b/backend/app/infrastructure/bootstrap.py
+@@ -81,6 +81,7 @@ class Container:
+     register_log: RegisterLogPort | None
+     close: Callable[[], None]
+     v2: V2Components | None = None
++    v3_audit: Any = None  # V3AuditComponents (feature/audit-log-v3)
+ 
+ 
+ def read_secret(path: str | os.PathLike[str]) -> str:
+@@ -403,10 +404,14 @@ def build_container(environ: Mapping[str, str] | None = None) -> Container:
+ 
+     if settings.adapters == "simulated":
+         log.warning("SIMULATED ADAPTERS: development profile, no real evidence")
+-        v2 = build_v2_components(settings, simulated_ports(), api_key)
++        ports = simulated_ports()
++        v2 = build_v2_components(settings, ports, api_key)
+         if settings.dev_admin and settings.dev_admin_password_file:
+             v2.auth.create_admin(settings.dev_admin, read_secret(settings.dev_admin_password_file))
+-        return Container(register_log=None, close=lambda: None, v2=v2)
++        from app.infrastructure.v3_audit_wiring import simulated_v3_audit
++
++        v3_audit = simulated_v3_audit(v2, ports.blocks._db, ports.evidence, ports.gateway)[0]
++        return Container(register_log=None, close=lambda: None, v2=v2, v3_audit=v3_audit)
+ 
+     pool = open_pool(pg_connection_kwargs(environ), max_size=V2_POOL_MAX_SIZE)
+     try:
+@@ -419,7 +424,23 @@ def build_container(environ: Mapping[str, str] | None = None) -> Container:
+ 
+             register_log = RegisterLogUseCase(PostgresAuditLogRepository(pool))
+         v2 = build_v2_components(settings, postgres_ports(settings, pool), api_key)
++        v3_audit = _v3_audit(v2, pool)
+     except BaseException:
+         pool.close()
+         raise
+-    return Container(register_log=register_log, close=pool.close, v2=v2)
++    return Container(register_log=register_log, close=pool.close, v2=v2, v3_audit=v3_audit)
++
++
++def _v3_audit(v2: V2Components, pool):
++    """Audit V3: adattatori dei branch database, security e blockchain risolti per nome.
++
++    Finché un adattatore manca, le rotte V3 di verifica rispondono 503 e il resto della
++    console continua a funzionare. Nessuna chiamata RPC all'avvio (LazyChainReader).
++    """
++    from app.infrastructure.v3_audit_wiring import postgres_v3_audit
++
++    try:
++        return postgres_v3_audit(v2, pool)
++    except (ImportError, AttributeError) as exc:
++        log.warning("audit V3 non disponibile, adattatore mancante: %s", exc)
++        return None
+diff --git a/backend/app/main.py b/backend/app/main.py
+index dc3f1ee..d0d4590 100644
+--- a/backend/app/main.py
++++ b/backend/app/main.py
+@@ -20,12 +20,12 @@ from fastapi import FastAPI, Request
+ from fastapi.exceptions import RequestValidationError
+ from fastapi.responses import RedirectResponse
+ 
+-from app.adapters.api import acquisition, v2_acquisition, v2_admin
++from app.adapters.api import acquisition, v2_acquisition, v2_admin, v3_verify
+ from app.infrastructure.bootstrap import Container, build_container
+ 
+ DEVELOPMENT = "development"
+ 
+-_CONSOLE_PREFIXES = ("/login", "/auth/", "/admin", "/api/v2/admin")
++_CONSOLE_PREFIXES = ("/login", "/auth/", "/admin", "/api/v2/admin", "/api/v3/admin")
+ _CONSOLE_HEADERS = {
+     "X-Frame-Options": "DENY",
+     "Referrer-Policy": "no-referrer",
+@@ -48,6 +48,7 @@ def create_app(
+         container = container_factory()
+         app.state.register_log = container.register_log
+         app.state.v2 = container.v2
++        app.state.v3_audit = container.v3_audit
+         loop = container.v2.worker_loop if container.v2 else None
+         if loop is not None:
+             loop.start()
+@@ -78,6 +79,7 @@ def create_app(
+ 
+     app.include_router(v2_acquisition.router)
+     app.include_router(v2_admin.router)
++    app.include_router(v3_verify.router)
+ 
+     @app.get("/", include_in_schema=False)
+     def root() -> RedirectResponse:
