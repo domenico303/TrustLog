@@ -1,0 +1,63 @@
+"""PostgreSQL coordination for V3 integrity audits."""
+
+from datetime import timedelta
+from uuid import UUID, uuid4
+
+from psycopg_pool import ConnectionPool
+
+from app.application.ports.v3 import CycleBusy, Mode
+
+
+def reserve_audit(
+    pool: ConnectionPool,
+    mode: Mode,
+    lease_duration: timedelta = timedelta(minutes=2),
+) -> UUID:
+    """Reserve an audit cycle and return its owner token after commit."""
+    if mode not in ("ordinary", "diagnostic"):
+        raise ValueError("Invalid audit mode")
+    if lease_duration <= timedelta(0):
+        raise ValueError("Audit lease duration must be positive")
+
+    lease_id = uuid4()
+    with pool.connection() as conn:
+        with conn.transaction():
+            state = conn.execute(
+                """
+                SELECT acquisition_open
+                FROM v2_chain_state
+                WHERE singleton
+                FOR UPDATE
+                """
+            ).fetchone()
+            if state is None:
+                raise RuntimeError("Missing V2 chain state")
+
+            pending, failed = conn.execute(
+                """
+                SELECT EXISTS (SELECT 1 FROM v2_anchors WHERE status = 'pending'),
+                       EXISTS (SELECT 1 FROM v2_anchors WHERE status = 'failed')
+                """
+            ).fetchone()
+
+            if mode == "ordinary" and (not state[0] or pending or failed):
+                raise CycleBusy("Ordinary audit unavailable during acquisition suspension")
+            if mode == "diagnostic" and (pending or not failed):
+                raise CycleBusy("Diagnostic audit requires a failed anchor and no pending work")
+
+            reserved = conn.execute(
+                """
+                UPDATE v2_chain_state
+                SET audit_lease_id = %s,
+                    audit_mode = %s,
+                    audit_expires_at = clock_timestamp() + %s
+                WHERE singleton
+                  AND (audit_lease_id IS NULL OR audit_expires_at <= clock_timestamp())
+                RETURNING audit_lease_id
+                """,
+                (lease_id, mode, lease_duration),
+            ).fetchone()
+            if reserved is None:
+                raise CycleBusy("Another audit owns the active lease")
+
+    return lease_id
