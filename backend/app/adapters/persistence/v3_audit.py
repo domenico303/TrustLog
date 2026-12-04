@@ -61,3 +61,22 @@ def reserve_audit(
                 raise CycleBusy("Another audit owns the active lease")
 
     return lease_id
+
+
+
+def release_audit(pool, lease_id) -> bool:
+    """Release the active audit lease if it still belongs to the caller."""
+    with pool.connection() as conn:
+        result = conn.execute(
+            """
+            UPDATE v2_chain_state
+               SET audit_lease_id = NULL,
+                   audit_mode = NULL,
+                   audit_expires_at = NULL
+             WHERE singleton = TRUE
+               AND audit_lease_id = %s
+               AND audit_expires_at > clock_timestamp()
+            """,
+            (lease_id,),
+        )
+        return result.rowcount == 1

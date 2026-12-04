@@ -26,6 +26,7 @@ def test_concurrent_retransmission_reads_first_committed_submission():
         try:
             setup.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(schema)))
             setup.execute(migration.read_text(encoding="utf-8-sig"))
+            setup.execute(migration.with_name("003_audit.sql").read_text(encoding="utf-8-sig"))
 
             options = f"-c search_path={schema} -c statement_timeout=15000"
             with ConnectionPool(
