@@ -1,0 +1,99 @@
+{
+  "report_id": "18affeaaaaf74d06b2b53eb0924c3992",
+  "report": {
+    "report_id": "18affeaaaaf74d06b2b53eb0924c3992",
+    "version": 3,
+    "scope": "full",
+    "mode": "ordinary",
+    "range": {
+      "first": 1,
+      "last": 3
+    },
+    "source_id": "pam-demo",
+    "admin_id": 1,
+    "checked_by": "demo-admin",
+    "checked_at": "2026-12-04T18:08:37.164775Z",
+    "selection": [
+      {
+        "block_id": 1,
+        "position": 0
+      },
+      {
+        "block_id": 1,
+        "position": 1
+      }
+    ],
+    "levels": {
+      "L1": "passed",
+      "L2": "passed",
+      "L3": "anomalous"
+    },
+    "coverage": {
+      "expected_ids": [
+        1,
+        2,
+        3
+      ],
+      "examined_ids": [
+        1
+      ],
+      "missing_ids": [
+        3
+      ],
+      "unchecked_ids": [],
+      "checked_ids": [
+        1,
+        2,
+        3
+      ],
+      "complete": true
+    },
+    "chain_view": {
+      "chain_id": 31337,
+      "contract": "0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "height": 1001,
+      "block_ref": "0xe8235633574884aae32bcce2f568c9ba69247e3f292e61611f9dad3046edb9fa",
+      "last_id": 3
+    },
+    "findings": [
+      {
+        "level": 3,
+        "verdict": "anomalous",
+        "code": "missing_local_block",
+        "block_id": 3,
+        "position": null
+      }
+    ],
+    "requested": {
+      "first": 1,
+      "last": null
+    },
+    "source_ids": [
+      "pam-demo"
+    ],
+    "selected_blocks": [
+      1
+    ],
+    "block_ids": [
+      1,
+      2,
+      3
+    ],
+    "level_reasons": {
+      "L1": [],
+      "L2": [],
+      "L3": [
+        "missing_local_block"
+      ]
+    },
+    "chain_error": null,
+    "missing_checks": [],
+    "interrupted": null,
+    "limits": [
+      "Un blocco mai ancorato ed eliminato integralmente può sfuggire alla verifica.",
+      "Dalla blockchain si recupera l'impronta del blocco, non il payload.",
+      "La provenienza dell'operatore (admin_id) è quella dichiarata dalla sorgente."
+    ],
+    "outcome": "anomalous"
+  }
+}

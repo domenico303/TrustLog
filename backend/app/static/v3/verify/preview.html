@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="it">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TrustLog · Preview Verifica (audit-log)</title>
+<!-- Solo sviluppo: shell minima per provare verify/page.mjs con il backend simulato.
+     Stili ripresi dal mockup approvato "Console V3 rossa"; la shell vera è index.html del kit. -->
+<style>
+:root{--ink:#30262a;--muted:#66585c;--line:#e4d9d9;--paper:#f8f5f4;--green:#a11d36;--dark:#39141e}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);font:16px/1.5 Inter,"Segoe UI",sans-serif;background:var(--paper)}
+button,select,input{font:inherit}button,select,[type=checkbox],[type=radio]{cursor:pointer}
+button{background:white;color:var(--ink);border:1px solid #c9b5b9;border-radius:6px;padding:.52rem .9rem;font-weight:600}
+button:hover{background:#fae8eb}button.primary{background:var(--green);color:white;border-color:var(--green)}button.primary:hover{background:#80142a}
+button:disabled{opacity:.5;cursor:default}
+input,select{border:1px solid #c9b5b9;border-radius:5px;padding:.45rem;color:var(--ink);background:white;accent-color:#a11d36}
+:focus-visible{outline:3px solid #d59927;outline-offset:3px}
+h1,h2,h3,p{margin:0}h1{font:normal clamp(2.4rem,4vw,4.2rem)/1.1 Georgia,serif;letter-spacing:-.04em}h2{font:normal 1.65rem/1.2 Georgia,serif;color:#702035}
+small,.muted{color:var(--muted)}small{font-size:.84rem}
+.brand{font-weight:750;letter-spacing:-.06em;font-size:1.55rem}
+.mark{display:inline-grid;place-items:center;vertical-align:middle;background:#ffcad1;color:#611a2c;width:30px;height:30px;margin-right:8px;font:bold 16px Georgia;border-radius:8px}
+.shell{min-height:100vh;display:grid;grid-template-columns:215px 1fr}
+.side{background:var(--dark);color:white;padding:28px 20px;display:flex;flex-direction:column;gap:8px}
+.side nav{margin-top:42px;display:grid;gap:6px}.side button{background:transparent;color:#f2dce0;border:0;text-align:left}
+.side nav a{color:#f2dce0;text-decoration:none;padding:.52rem .9rem;border-radius:6px;font-weight:600}
+.side nav a[aria-current=page]{background:#7a263e;color:white}.side .bottom{margin-top:auto;padding-top:32px}.side small{color:#f2dce0}
+.main{min-width:0;padding:24px clamp(18px,4vw,68px) 48px;max-width:1450px;width:100%}
+.top,.row{display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.top{padding-bottom:18px;border-bottom:1px solid var(--line);font-size:.86rem;color:var(--muted)}
+.headline{padding:32px 0 24px}
+.card,.alert{background:white;border:1px solid var(--line);border-radius:11px;padding:20px;margin:0 0 16px}
+.card>p,.card .detail p{margin-top:8px}
+.pill{display:inline-block;font-size:.81rem;padding:3px 9px;border-radius:20px;font-weight:650;color:#255744;background:#deeee2}
+.bad{background:#f8d1d7;color:#871830}.wait{background:#fbebc5;color:#6b4904}.gray{background:#e8ede8;color:#4b5c53}
+table{width:100%;border-collapse:collapse;font-size:.93rem;margin-top:12px}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{font-size:.79rem;color:var(--muted)}
+.scroll{overflow:auto}.action{margin-top:14px}
+fieldset{border:0;margin:14px 0 0;padding:0}legend{font-weight:650;padding:0;margin:.6rem 0}
+.choice{display:inline-flex;align-items:center;gap:6px;margin:5px 16px 5px 0}
+.detail{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+.filters{justify-content:flex-start;margin-top:14px}.filters label{font-size:.9rem}
+.filters input{width:9.5rem}.filters input[name=block_id]{width:5.5rem}
+[role=alert]{color:#8e3024;margin-top:10px}.result{border-left:4px solid var(--green)}
+code{font-size:.8rem;word-break:break-all}
+.login{max-width:390px;margin:12vh auto;padding:0 20px}.login label{display:block;margin-top:14px;font-weight:600}.login input,.login button{width:100%;margin-top:5px}
+@media(max-width:780px){.shell{display:block}.side{padding:12px 16px;flex-direction:row;align-items:center;flex-wrap:wrap}
+.side nav{display:flex;margin:0;gap:0;flex-wrap:wrap}.side .bottom{margin:0;padding:0}.side .bottom small{display:none}.top{gap:6px}.main{padding-top:14px}}
+</style>
+<body><main id="root"></main>
+<script type="module">
+const root = document.querySelector('#root');
+let session = null;
+
+async function request(method, path, body, { signal } = {}) {
+  const headers = { Accept: 'application/json' };
+  if (method !== 'GET') { headers['Content-Type'] = 'application/json'; headers['X-CSRF-Token'] = session?.csrf_token ?? ''; }
+  const timeout = AbortSignal.timeout(15000);
+  const res = await fetch(path, {
+    method, headers, credentials: 'same-origin', body: body === undefined ? undefined : JSON.stringify(body),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  });
+  let data = null;
+  try { data = await res.json(); } catch { /* corpo vuoto */ }
+  return { status: res.status, data };
+}
+const api = { get: (p, o) => request('GET', p, undefined, o), post: (p, b, o) => request('POST', p, b, o) };
+
+const el = (tag, attrs = {}, ...kids) => {
+  const e = Object.assign(document.createElement(tag), attrs);
+  e.append(...kids.flat().filter((k) => k !== null && k !== undefined).map((k) => (k instanceof Node ? k : String(k))));
+  return e;
+};
+const pill = (text, tone = '') => el('span', { className: `pill ${tone}` }, text);
+const VERDICT = { passed: ['Superato', ''], anomalous: ['Anomalia', 'bad'], inconclusive: ['Inconclusivo', 'wait'], not_requested: ['Non richiesto', 'gray'] };
+const pad = (n) => String(n).padStart(3, '0');
+
+function loginView(error = '') {
+  const form = el('form', { className: 'login' },
+    el('div', { className: 'brand' }, el('span', { className: 'mark' }, 'T'), 'TrustLog'),
+    el('h2', {}, 'Accedi'), el('p', { className: 'muted' }, 'Preview audit-log · credenziali dimostrative'),
+    el('label', { htmlFor: 'u' }, 'Nome utente'), el('input', { id: 'u', value: 'demo-admin', autocomplete: 'off' }),
+    el('label', { htmlFor: 'p' }, 'Password demo'), el('input', { id: 'p', type: 'password', value: 'trustlog-demo' }),
+    el('button', { className: 'primary', type: 'submit', style: 'margin-top:18px' }, 'Accedi alla console'),
+    el('p', { role: 'alert' }, error));
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const r = await request('POST', '/v3-preview/api/login', { login: form.u.value, password: form.p.value });
+    if (r.status === 200) start(); else loginView('Credenziali demo errate.');
+  };
+  root.replaceChildren(form);
+}
+
+function parseHash() {
+  const raw = location.hash.replace(/^#/, '') || 'verify';
+  const [page, query = ''] = raw.split('?');
+  return { page, params: new URLSearchParams(query) };
+}
+
+function frame(page) {
+  const select = el('select', { id: 'scene' }, ...session.scenarios.map((s) => el('option', { value: s, selected: s === session.scenario }, s)));
+  select.onchange = async () => {
+    await request('POST', `/v3-preview/api/scenario/${select.value}`, {});
+    session.scenario = select.value; route();
+  };
+  const exit = el('button', {}, 'Esci');
+  exit.onclick = () => { document.cookie = 'trustlog_session=; Max-Age=0; path=/'; session = null; loginView(); };
+  const view = el('div', { id: 'view' });
+  root.replaceChildren(el('div', { className: 'shell' },
+    el('aside', { className: 'side' }, el('div', { className: 'brand' }, el('span', { className: 'mark' }, 'T'), 'TrustLog'),
+      el('nav', {}, ...['dashboard', 'verify', 'reports'].map((p) =>
+        el('a', { href: `#${p}`, ariaCurrent: p === page ? 'page' : null }, { dashboard: 'Dashboard', verify: 'Verifica', reports: 'Report' }[p]))),
+      el('div', { className: 'bottom' }, el('small', {}, session.login), el('br'), exit)),
+    el('section', { className: 'main' },
+      el('div', { className: 'top' }, el('strong', {}, 'Console V3 · Preview audit-log (adattatori simulati)'),
+        el('label', {}, 'Scenario demo ', select)),
+      el('div', { className: 'headline row' }, el('h1', {}, { dashboard: 'Dashboard', verify: 'Verifica', reports: 'Report' }[page] ?? 'Verifica')),
+      view)));
+  return view;
+}
+
+async function dashboardView(view) {
+  const { data } = await api.get('/api/v3/admin/dashboard');
+  view.append(el('section', { className: 'card' }, el('h2', {}, 'Blocchi (segnaposto Database)'),
+    el('p', { className: 'muted' }, `Acquisizioni ${data.acquisition_open ? 'aperte' : 'sospese'}.`),
+    el('div', { className: 'scroll' }, el('table', {},
+      el('thead', {}, el('tr', {}, ...['Blocco', 'Fonte', 'Log', 'Stato', ''].map((t) => el('th', {}, t)))),
+      el('tbody', {}, ...data.recent_blocks.map((b) => el('tr', {},
+        el('td', {}, `#${pad(b.block_id)}`), el('td', {}, b.source_id ?? '— assente in locale'), el('td', {}, b.event_count ?? '—'),
+        el('td', {}, pill(b.anchor_status, b.anchor_status === 'confirmed' ? '' : b.anchor_status === 'pending' ? 'wait' : 'bad')),
+        el('td', {}, b.local ? el('a', { href: `#verify?block_id=${b.block_id}` }, 'Verifica questi log') : ''))))))));
+}
+
+async function reportView(view, params) {
+  const id = params.get('report_id');
+  if (!id) { view.append(el('section', { className: 'card' }, el('p', {}, 'Apri un rapporto dalla verifica.'))); return; }
+  const { status, data: r } = await api.get(`/v3-preview/api/reports/${encodeURIComponent(id)}`);
+  if (status !== 200) { view.append(el('section', { className: 'card' }, el('p', { role: 'alert' }, 'Rapporto inesistente.'))); return; }
+  const lvl = (k, name) => { const [t, c] = VERDICT[r.levels[k]]; const why = r.level_reasons?.[k] ?? []; return el('p', {}, `${k} · ${name} `, pill(t, c), why.length ? el('small', {}, ` ${why.join(', ')}`) : ''); };
+  const cov = r.coverage;
+  view.append(el('section', { className: 'card result', ariaLive: 'polite' },
+    el('div', { className: 'row' }, el('h2', {}, 'Rapporto'), pill(r.scope === 'full' ? 'Completo · L1–L3' : 'Locale · L1–L2', 'gray')),
+    el('p', {}, el('code', {}, r.report_id)),
+    el('p', {}, `${r.checked_by} · ${r.checked_at} · ${r.mode === 'diagnostic' ? 'diagnostica' : 'ordinaria'} · fonte ${r.source_id ?? '—'}`),
+    el('small', {}, `Eventi selezionati (blocco-posizione): ${r.selection.map((s) => `${s.block_id}-${s.position}`).join(', ')}`),
+    lvl('L1', 'Record selezionati'), lvl('L2', 'Blocchi interi'), lvl('L3', 'Riscontro on-chain'),
+    el('p', { className: 'muted' }, r.scope === 'full'
+      ? `Intervallo ${r.range.first}–${r.range.last} · attesi ${cov.expected_ids.join(', ') || 'nessuno'} · mancanti in locale ${cov.missing_ids.join(', ') || 'nessuno'} · non verificabili ${cov.unchecked_ids.join(', ') || 'nessuno'} · copertura ${cov.complete ? 'completa' : 'parziale'}`
+      : 'Nessuna lettura della blockchain.'),
+    r.chain_view ? el('p', { className: 'muted' }, `Rete ${r.chain_view.chain_id} · contratto `, el('code', {}, r.chain_view.contract), ` · riferimento #${r.chain_view.height} `, el('code', {}, r.chain_view.block_ref)) : null,
+    r.findings.length ? el('div', { className: 'scroll' }, el('table', {},
+      el('thead', {}, el('tr', {}, ...['Livello', 'Esito', 'Codice', 'Blocco', 'Posizione'].map((t) => el('th', {}, t)))),
+      el('tbody', {}, ...r.findings.map((f) => el('tr', {}, el('td', {}, `L${f.level}`), el('td', {}, pill(...VERDICT[f.verdict])),
+        el('td', {}, f.code), el('td', {}, f.block_id ? `#${pad(f.block_id)}` : '—'), el('td', {}, f.position ?? '—')))))) : null));
+}
+
+async function route() {
+  if (!session) return;
+  const { page, params } = parseHash();
+  const view = frame(page);
+  if (page === 'dashboard') return dashboardView(view);
+  if (page === 'reports') return reportView(view, params);
+  const { verify } = await import('/v3-preview/static/verify/page.mjs');
+  // Stesso contratto della shell del kit, con ctx.api: solo API autenticate, niente fixture.
+  await verify(view, { api, nav: (to) => { location.hash = to; }, onSessionExpired: () => loginView('Sessione scaduta.') }, params);
+}
+
+async function start() {
+  const r = await request('GET', '/v3-preview/api/session');
+  if (r.status !== 200) { loginView(); return; }
+  session = r.data; route();
+}
+window.addEventListener('hashchange', route);
+start();
+</script>
+</body>
+</html>
