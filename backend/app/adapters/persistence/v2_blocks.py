@@ -11,6 +11,13 @@ from app.domain.v2 import BlockBundle, BlockHeader, EncryptedEvent
 
 
 def _load_bundle(conn: Connection, block_id: int) -> BlockBundle:
+    bundle = _load_optional_bundle(conn, block_id)
+    if bundle is None:
+        raise KeyError(f"Block {block_id} does not exist")
+    return bundle
+
+
+def _load_optional_bundle(conn: Connection, block_id: int) -> BlockBundle | None:
     rows = conn.execute(
         """
         SELECT b.version, b.block_id, b.source_id, b.submission_id,
@@ -27,7 +34,7 @@ def _load_bundle(conn: Connection, block_id: int) -> BlockBundle:
     ).fetchall()
 
     if not rows:
-        raise KeyError(f"Block {block_id} does not exist")
+        return None
 
     first = rows[0]
     header = BlockHeader(

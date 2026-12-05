@@ -94,3 +94,36 @@ def test_expired_owner_cannot_release_new_audit(audit_schema):
         assert setup.execute(state_query).fetchone() == (second, "ordinary", True)
         assert release_audit(pool, second) is True
         assert setup.execute(state_query).fetchone() == (None, None, None)
+
+
+def test_audit_reader_handles_ranges_gaps_and_missing_events(audit_schema):
+    from app.adapters.persistence.v3_audit_read import PostgresAuditRead
+
+    conn, _ = audit_schema
+    reader = PostgresAuditRead(conn)
+    assert reader.local_ids(1, None) == ()
+
+    for block_id in (1, 3):
+        conn.execute(
+            """
+            INSERT INTO v2_blocks
+                (block_id, source_id, submission_id, version, event_count,
+                 closed_at, prev_hash, merkle_root, block_hash, signature)
+            VALUES (%s, 'audit-reader', %s, 2, 1, clock_timestamp(),
+                    %s, %s, %s, %s)
+            """,
+            (block_id, f"s{block_id}", bytes(32), b"m" * 32,
+             bytes([block_id]) * 32, b"s" * 64),
+        )
+
+    assert reader.local_ids(1, 3) == (1, 3)
+    assert reader.local_ids(1, 1) == (1,)
+    assert reader.local_ids(2, 2) == ()
+    assert reader.local_ids(2, None) == (3,)
+    assert reader.load_optional(2) is None
+
+    bundle = reader.load_optional(3)
+    assert bundle is not None
+    assert bundle.header.block_id == 3
+    assert bundle.header.event_count == 1
+    assert bundle.records == ()
