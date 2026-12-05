@@ -1,0 +1,3 @@
+-r requirements-dev.txt
+# Compatible with the FastAPI/Starlette versions fixed by the V2 baseline.
+opentelemetry-api==1.45.0
