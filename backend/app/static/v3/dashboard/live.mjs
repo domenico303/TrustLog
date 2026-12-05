@@ -39,6 +39,14 @@ function showSummary(area, summary) {
         if (!failed && incident.next_retry_at) {
             box.append(element("p", `Prossimo tentativo previsto: ${localTime(incident.next_retry_at)}`));
         }
+        const verify = element("a", "Verifica questi log", "btn");
+        verify.href = "#verify?block_id=" + encodeURIComponent(incident.block_id);
+        box.append(verify);
+        if (failed) {
+            const recovery = element("a", "Apri gestione del blocco", "btn");
+            recovery.href = "/admin/blocks/" + encodeURIComponent(incident.block_id);
+            box.append(recovery);
+        }
         fragment.append(box);
     }
 
@@ -79,6 +87,7 @@ export function liveDashboard(view) {
         controller.abort();
         clearInterval(timer);
         observer.disconnect();
+        window.removeEventListener("pageshow", refresh);
         document.removeEventListener("visibilitychange", refresh);
     }
 
@@ -121,6 +130,7 @@ export function liveDashboard(view) {
     });
     observer.observe(document.body, { childList: true, subtree: true });
     document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("pageshow", refresh);
     void refresh();
     return stop;
 }

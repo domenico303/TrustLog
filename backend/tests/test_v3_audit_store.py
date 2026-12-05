@@ -171,3 +171,130 @@ def test_audit_keeps_snapshot_and_releases_lease_on_error(audit_schema):
             bundle = next_reader.load_optional(1)
             assert bundle is not None
             assert bundle.header.submission_id == "s1"
+
+
+def test_database_entry_points_and_cycle_exclusion(audit_schema):
+    from datetime import datetime, timezone
+
+    from app.adapters.persistence.v2_anchors import PostgresAnchorStore
+    from app.adapters.persistence.v2_blocks import PostgresBlockStore
+    from app.adapters.persistence.v3_audit import build_audit_store, list_blocks
+    from app.domain.v2 import GateClosed
+
+    setup, schema = audit_schema
+    with ConnectionPool(kwargs={"options": f"-c search_path={schema}"},
+                        min_size=1, max_size=3) as pool:
+        audits = build_audit_store(pool)
+        blocks = PostgresBlockStore(pool)
+        anchors = PostgresAnchorStore(pool)
+        with audits.audit("ordinary"):
+            with blocks.acquisition() as tx:
+                with pytest.raises(GateClosed):
+                    tx.reserve_next()
+
+        setup.execute("""
+            INSERT INTO v2_blocks
+              (version,block_id,source_id,submission_id,merkle_root,event_count,
+               closed_at,prev_hash,block_hash,signature)
+            VALUES (2,1,'demo','s1',%s,1,now(),%s,%s,%s)
+        """, (bytes(32), bytes(32), bytes(32), bytes(64)))
+        setup.execute("UPDATE v2_chain_state SET last_block_id=1, acquisition_open=false")
+        setup.execute("""
+            INSERT INTO v2_anchors(block_id,status,attempts,chain_id,contract_address,
+                                   tx_nonce,tx_hash,raw_tx)
+            VALUES (1,'failed',5,11155111,'demo',7,'test-hash',%s)
+        """, (b"signed-test",))
+        opts = dict(source_id='demo', first=1, last=1, offset=0, limit=1)
+        assert list_blocks(pool, **opts) == [dict(block_id=1, source_id='demo',
+            submission_id='s1', event_count=1, anchor_status='failed')]
+        assert list_blocks(pool, **{**opts, 'source_id': 'other'}) == []
+        with audits.audit("diagnostic"):
+            with pytest.raises(CycleBusy):
+                anchors.request_recovery(1)
+            assert anchors.claim_due(datetime.now(timezone.utc)) is None
+            # Deliberately create a due candidate on another connection to
+            # distinguish the worker guard from its ordinary pending filter.
+            setup.execute("UPDATE v2_anchors SET status='pending'")
+            assert anchors.claim_due(datetime.now(timezone.utc)) is None
+            setup.execute("UPDATE v2_anchors SET status='failed'")
+
+        assert anchors.request_recovery(1)
+        assert not anchors.request_recovery(1)
+        assert setup.execute("SELECT acquisition_open FROM v2_chain_state").fetchone() == (False,)
+        job = anchors.claim_due(datetime.now(timezone.utc))
+        assert job is not None and job.block_id == 1
+        assert job.prepared.raw_tx == b"signed-test" and job.prepared.nonce == 7
+        for mode in ("ordinary", "diagnostic"):
+            with pytest.raises(CycleBusy), audits.audit(mode):
+                pytest.fail("A claimed pending block is incompatible with audit")
+
+
+def test_heartbeat_and_owner_loss(audit_schema, monkeypatch):
+    from datetime import timedelta
+    from threading import Event
+
+    from app.adapters.persistence import v3_audit
+
+    setup, schema = audit_schema
+    background_renewed = Event()
+    renew = v3_audit.renew_audit
+    calls = []
+
+    def observed(conn, token, duration):
+        result = renew(conn, token, duration)
+        calls.append(result)
+        if len(calls) >= 2 and result:
+            background_renewed.set()
+        return result
+
+    monkeypatch.setattr(v3_audit, "renew_audit", observed)
+    with ConnectionPool(kwargs={"options": f"-c search_path={schema}"},
+                        min_size=1, max_size=1) as pool:
+        store = v3_audit.PostgresAuditStore(pool, timedelta(seconds=3))
+        with pytest.raises(CycleBusy):
+            with store.audit("ordinary") as reader:
+                assert background_renewed.wait(8)
+                assert reader.local_ids(1, None) == ()
+                setup.execute("UPDATE v2_chain_state SET audit_expires_at = "
+                              "clock_timestamp() - interval '1 second'")
+                # Simulate takeover on a second connection before the first exits.
+                successor = uuid4()
+                setup.execute("UPDATE v2_chain_state SET audit_lease_id=%s, "
+                              "audit_expires_at=clock_timestamp()+interval '1 minute'",
+                              (successor,))
+        assert setup.execute("SELECT audit_lease_id FROM v2_chain_state").fetchone() == (successor,)
+
+
+def test_encrypted_payload_survives_storage_without_cleartext(audit_schema):
+    import json
+    from datetime import datetime, timezone
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from app.adapters.cryptography.v2 import KeyStoreAdapter
+    from app.adapters.persistence.v2_blocks import PostgresBlockStore
+    from app.domain.v2 import EventV2
+
+    setup, schema = audit_schema
+    marker = "audit-payload-" + uuid4().hex
+    aes, seed = uuid4().bytes + uuid4().bytes, uuid4().bytes + uuid4().bytes
+    trusted = Ed25519PrivateKey.from_private_bytes(seed).public_key().public_bytes_raw()
+    service = KeyStoreAdapter(aes, seed, trusted)
+    now = datetime.now(timezone.utc)
+    event = EventV2("e1", now, "external-admin", "login", {"value": marker}, {})
+    sealed = service.seal(event, "demo", "qas6", 0)
+    with ConnectionPool(kwargs={"options": f"-c search_path={schema}"}, min_size=1,
+                        max_size=1) as pool:
+        blocks = PostgresBlockStore(pool)
+        with blocks.acquisition() as tx:
+            block_id, prev = tx.reserve_next()
+            tx.insert(service.close_block(block_id, prev, (sealed,), now))
+        saved = blocks.load(block_id)
+        assert service.open_event(saved.records[0]).payload == event.payload
+        assert service.verify_l1(saved.records).ok and service.verify_l2(saved, prev).ok
+    for table in ("v2_blocks", "v2_events", "v2_anchors"):
+        rows = setup.execute(sql.SQL("SELECT to_jsonb(t) FROM {} t").format(
+            sql.Identifier(table))).fetchall()
+        assert rows
+        encoded = json.dumps(rows)
+        for value in (marker, marker.encode().hex(), aes.hex(), seed.hex()):
+            assert value not in encoded

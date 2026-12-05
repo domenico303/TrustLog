@@ -31,6 +31,7 @@ def test_anchor_failure_handling(operation):
             now = datetime.now(timezone.utc)
             with setup.transaction():
                 setup.execute(migration.read_text(encoding="utf-8-sig"))
+                setup.execute(migration.with_name("003_audit.sql").read_text(encoding="utf-8-sig"))
                 setup.execute(
                     """
                     INSERT INTO v2_blocks

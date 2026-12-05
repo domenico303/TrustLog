@@ -1,16 +1,17 @@
 """PostgreSQL coordination for V3 integrity audits."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import timedelta
+from threading import Event, Thread
 from uuid import UUID, uuid4
 
+import psycopg
+from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
-from app.application.ports.v3 import CycleBusy, Mode
-
-
-from contextlib import contextmanager
-from collections.abc import Iterator
 from app.adapters.persistence.v3_audit_read import PostgresAuditRead
+from app.application.ports.v3 import CycleBusy, Mode
 
 
 def reserve_audit(
@@ -68,7 +69,6 @@ def reserve_audit(
     return lease_id
 
 
-
 def release_audit(pool, lease_id) -> bool:
     """Release the active audit lease if it still belongs to the caller."""
     with pool.connection() as conn:
@@ -87,22 +87,95 @@ def release_audit(pool, lease_id) -> bool:
         return result.rowcount == 1
 
 
+def renew_audit(conn, lease_id: UUID, duration: timedelta) -> bool:
+    if duration <= timedelta(0):
+        raise ValueError("Audit lease duration must be positive")
+    with conn.transaction():
+        result = conn.execute(
+            """
+            UPDATE v2_chain_state SET audit_expires_at = clock_timestamp() + %s
+            WHERE singleton AND audit_lease_id = %s AND audit_expires_at > clock_timestamp()
+            """,
+            (duration, lease_id),
+        )
+        return result.rowcount == 1
+
+
 class PostgresAuditStore:
-    def __init__(self, pool):
+    def __init__(self, pool: ConnectionPool, lease_duration: timedelta = timedelta(minutes=2)):
         self.pool = pool
+        self.lease_duration = lease_duration
 
     @contextmanager
     def audit(self, mode: Mode) -> Iterator[PostgresAuditRead]:
-        lease_id = reserve_audit(self.pool, mode)
-        try:
-            with self.pool.connection() as conn:
-                with conn.transaction():
-                    conn.execute(
-                        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
-                    )
-                    yield PostgresAuditRead(conn)
-        finally:
-            released = release_audit(self.pool, lease_id)
+        duration = self.lease_duration
+        token = reserve_audit(self.pool, mode, duration)
+        stopped = Event()
+        lost = Event()
+        errors = []
 
+        def heartbeat(conn):
+            try:
+                while not stopped.wait(duration.total_seconds() / 3):
+                    if not renew_audit(conn, token, duration):
+                        lost.set()
+                        return
+            except Exception as exc:
+                errors.append(exc)
+                lost.set()
+
+        def check_owner():
+            if lost.is_set():
+                raise CycleBusy("Audit lease renewal failed") from next(iter(errors), None)
+
+        try:
+            with self.pool.connection() as reader:
+                # The renewal connection commits independently of the read snapshot.
+                # Clone the active connection parameters (including its search_path).
+                params = reader.info.get_parameters()
+                if reader.info.password:
+                    params["password"] = reader.info.password
+                params["connect_timeout"] = 5
+                with psycopg.connect(**params, autocommit=True) as writer:
+                    writer.execute("SET statement_timeout = '5s'")
+                    if not renew_audit(writer, token, duration):
+                        raise CycleBusy("Audit lease expired before snapshot")
+                    thread = Thread(target=heartbeat, args=(writer,), daemon=True)
+                    thread.start()
+                    try:
+                        with reader.transaction():
+                            reader.execute(
+                                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
+                            )
+                            yield PostgresAuditRead(reader, check_owner)
+                            check_owner()
+                    finally:
+                        stopped.set()
+                        thread.join()
+                    check_owner()
+        finally:
+            released = release_audit(self.pool, token)
         if not released:
             raise CycleBusy("Audit lease expired before completion")
+
+
+def build_audit_store(pool: ConnectionPool) -> PostgresAuditStore:
+    return PostgresAuditStore(pool)
+
+
+def list_blocks(pool, *, source_id, first, last, offset, limit) -> list[dict]:
+    if offset < 0 or not 1 <= limit <= 100:
+        raise ValueError("Invalid pagination")
+    with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cursor:
+        cursor.execute(
+            """
+            SELECT b.block_id, b.source_id, b.submission_id, b.event_count, a.status AS anchor_status
+            FROM v2_blocks b LEFT JOIN v2_anchors a ON a.block_id = b.block_id
+            WHERE (%s::text IS NULL OR b.source_id = %s)
+              AND (%s::bigint IS NULL OR b.block_id >= %s)
+              AND (%s::bigint IS NULL OR b.block_id <= %s)
+            ORDER BY b.block_id LIMIT %s OFFSET %s
+            """,
+            (source_id, source_id, first, first, last, last, limit, offset),
+        )
+        return cursor.fetchall()

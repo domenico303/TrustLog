@@ -20,6 +20,16 @@ class PostgresAnchorStore:
         lease_id = uuid4().hex
         with self.pool.connection() as conn:
             with conn.transaction():
+                # A competing claim stays non-blocking, as for the anchor row.
+                state = conn.execute(
+                    """
+                    SELECT audit_lease_id IS NOT NULL AND audit_expires_at > clock_timestamp()
+                    FROM v2_chain_state WHERE singleton FOR UPDATE SKIP LOCKED
+                    """
+                ).fetchone()
+                if state is None or state[0]:
+                    return None
+
                 row = conn.execute(
                     """
                     WITH candidate AS (
@@ -260,3 +270,36 @@ class PostgresAnchorStore:
                 conn.execute(
                     "UPDATE v2_chain_state SET acquisition_open = FALSE WHERE singleton"
                 )
+
+    def request_recovery(self, block_id: int) -> bool:
+        """Queue the same failed head for reconciliation by the worker."""
+        from app.application.ports.v3 import CycleBusy
+
+        with self.pool.connection() as conn:
+            with conn.transaction():
+                state = conn.execute(
+                    """
+                    SELECT last_block_id, acquisition_open,
+                           audit_lease_id IS NOT NULL AND audit_expires_at > clock_timestamp()
+                    FROM v2_chain_state WHERE singleton FOR UPDATE
+                    """
+                ).fetchone()
+                if state is None:
+                    raise RuntimeError("Missing V2 chain state")
+                head, gate_open, auditing = state
+                if auditing:
+                    raise CycleBusy("Recovery blocked by active audit")
+                if head != block_id or gate_open:
+                    return False
+                row = conn.execute(
+                    """
+                    UPDATE v2_anchors
+                    SET status = 'pending', attempts = 0, next_attempt_at = clock_timestamp(),
+                        lease_id = NULL, lease_expires_at = NULL
+                    WHERE block_id = %s AND status = 'failed'
+                      AND (lease_id IS NULL OR lease_expires_at <= clock_timestamp())
+                    RETURNING block_id
+                    """,
+                    (block_id,),
+                ).fetchone()
+                return row is not None

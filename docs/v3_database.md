@@ -32,3 +32,19 @@ L'invio V1 di prova era upgrade-test/v1-before-v3, con eventi e1 ed e2.
 Il blocco V2 era upgrade-test/v2-before-v3, ID 1, con ricevuta pending.
 Il confronto prima e dopo l'upgrade ha verificato la conservazione dei
 byte di digest e firma sintetici.
+
+## Coordinamento dei cicli
+
+La riga singleton serializza prenotazione, acquisizione, avvio del worker e
+richiesta di recupero. Il worker usa SKIP LOCKED e riprova al ciclo successivo.
+request_recovery(block_id) riaccoda solo la testa failed e conserva la transazione
+preparata per la riconciliazione. La conferma riapre il gate. Durante la diagnostica
+il recupero solleva CycleBusy. Il chiamante deve autorizzare il recupero prima di
+invocare questo metodo e tradurre il conflitto di ciclo nella risposta appropriata.
+
+build_audit_store(pool) fornisce lo snapshot e list_blocks filtra per sorgente e
+intervallo inclusivo. Il rinnovo usa una connessione indipendente e confronta token
+e scadenza con l'orologio PostgreSQL. Il pool va dimensionato considerando anche
+questa connessione. In caso di perdita del lease il chiamante deve attendere
+l'uscita riuscita dal contesto prima di salvare un rapporto completo. Un processo
+terminato smette di rinnovare; una nuova prenotazione puo subentrare alla scadenza.
