@@ -1,0 +1,26 @@
+{
+  "commit": "10f4ed7f33669036ebac4aa70e6b083ba60da6d1",
+  "python": "3.12.16",
+  "postgres": "16.15 (Debian 16.15-1.pgdg13+2)",
+  "containers": {
+    "backend": "1 vCPU / 2 GiB",
+    "postgres": "1 vCPU / 2 GiB"
+  },
+  "driver": "Sequential in-process ASGI TestClient; no HTTP network or TLS transit",
+  "measurement": "ASGI entry to return of SubmitSubmissionV2.submit after commit",
+  "samples": 100,
+  "warmup_samples": 0,
+  "events_per_submission": 400,
+  "payload_json_bytes": 2048,
+  "max_http_body_bytes": 1048576,
+  "original_events": 1000,
+  "original_http_bytes": 2171952,
+  "original_http_status": 413,
+  "percentile": "nearest rank",
+  "p95_seconds": 0.107301276,
+  "preliminary_target_seconds": 2,
+  "adjusted_profile_within_target": true,
+  "original_profile_status": "outside API body limit",
+  "gateway": "simulated; real worker confirms before next request",
+  "csv_sha256": "f6eaab1f2ce899c6a8aac321bde250b7b1aa3d08545c7bb054807abdce89173c"
+}
