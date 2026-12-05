@@ -11,6 +11,13 @@ from app.domain.v2 import BlockBundle, BlockHeader, EncryptedEvent
 
 
 def _load_bundle(conn: Connection, block_id: int) -> BlockBundle:
+    bundle = _load_optional_bundle(conn, block_id)
+    if bundle is None:
+        raise KeyError(f"Block {block_id} does not exist")
+    return bundle
+
+
+def _load_optional_bundle(conn: Connection, block_id: int) -> BlockBundle | None:
     rows = conn.execute(
         """
         SELECT b.version, b.block_id, b.source_id, b.submission_id,
@@ -27,7 +34,7 @@ def _load_bundle(conn: Connection, block_id: int) -> BlockBundle:
     ).fetchall()
 
     if not rows:
-        raise KeyError(f"Block {block_id} does not exist")
+        return None
 
     first = rows[0]
     header = BlockHeader(
@@ -127,7 +134,10 @@ class PostgresAcquisitionTx:
     def reserve_next(self) -> tuple[int, bytes]:
         row = self.conn.execute(
             """
-            SELECT s.acquisition_open, s.last_block_id, b.block_hash
+            SELECT s.acquisition_open
+                   AND (s.audit_lease_id IS NULL OR s.audit_expires_at <= clock_timestamp())
+                       AS acquisition_allowed,
+                   s.last_block_id, b.block_hash
             FROM v2_chain_state AS s
             LEFT JOIN v2_blocks AS b ON b.block_id = s.last_block_id
             WHERE s.singleton = TRUE
@@ -136,8 +146,8 @@ class PostgresAcquisitionTx:
         if row is None:
             raise RuntimeError("Missing V2 chain state")
 
-        acquisition_open, last_block_id, previous_hash = row
-        if not acquisition_open:
+        acquisition_allowed, last_block_id, previous_hash = row
+        if not acquisition_allowed:
             raise GateClosed("New submissions are suspended")
         if last_block_id is None:
             return 1, bytes(32)

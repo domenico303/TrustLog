@@ -27,6 +27,7 @@ def test_prepared_transaction_survives_takeover():
             setup.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(schema)))
             with setup.transaction():
                 setup.execute(migration.read_text(encoding="utf-8-sig"))
+                setup.execute(migration.with_name("003_audit.sql").read_text(encoding="utf-8-sig"))
                 setup.execute(
                     """
                     INSERT INTO v2_blocks
