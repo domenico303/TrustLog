@@ -8,6 +8,11 @@ from psycopg_pool import ConnectionPool
 from app.application.ports.v3 import CycleBusy, Mode
 
 
+from contextlib import contextmanager
+from collections.abc import Iterator
+from app.adapters.persistence.v3_audit_read import PostgresAuditRead
+
+
 def reserve_audit(
     pool: ConnectionPool,
     mode: Mode,
@@ -80,3 +85,24 @@ def release_audit(pool, lease_id) -> bool:
             (lease_id,),
         )
         return result.rowcount == 1
+
+
+class PostgresAuditStore:
+    def __init__(self, pool):
+        self.pool = pool
+
+    @contextmanager
+    def audit(self, mode: Mode) -> Iterator[PostgresAuditRead]:
+        lease_id = reserve_audit(self.pool, mode)
+        try:
+            with self.pool.connection() as conn:
+                with conn.transaction():
+                    conn.execute(
+                        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
+                    )
+                    yield PostgresAuditRead(conn)
+        finally:
+            released = release_audit(self.pool, lease_id)
+
+        if not released:
+            raise CycleBusy("Audit lease expired before completion")

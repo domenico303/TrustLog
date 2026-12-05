@@ -127,3 +127,47 @@ def test_audit_reader_handles_ranges_gaps_and_missing_events(audit_schema):
     assert bundle.header.block_id == 3
     assert bundle.header.event_count == 1
     assert bundle.records == ()
+
+
+def test_audit_keeps_snapshot_and_releases_lease_on_error(audit_schema):
+    from app.adapters.persistence.v3_audit import PostgresAuditStore
+
+    setup, schema = audit_schema
+    with ConnectionPool(
+        kwargs={"options": f"-c search_path={schema} -c statement_timeout=10000"},
+        min_size=1, max_size=1, open=False, timeout=5,
+    ) as pool:
+        pool.open(wait=True, timeout=10)
+        store = PostgresAuditStore(pool)
+        failure = RuntimeError("verification interrupted")
+
+        with pytest.raises(RuntimeError) as caught:
+            with store.audit("ordinary") as reader:
+                assert reader.local_ids(1, None) == ()
+
+                # The fixture's independent connection commits this insert immediately.
+                setup.execute(
+                    """
+                    INSERT INTO v2_blocks
+                        (block_id, source_id, submission_id, version, event_count,
+                         closed_at, prev_hash, merkle_root, block_hash, signature)
+                    VALUES (1, 'audit-snapshot', 's1', 2, 1, clock_timestamp(),
+                            %s, %s, %s, %s)
+                    """,
+                    (bytes(32), b"m" * 32, b"h" * 32, b"s" * 64),
+                )
+                assert reader.local_ids(1, None) == ()
+                assert reader.load_optional(1) is None
+                raise failure
+
+        assert caught.value is failure
+        assert setup.execute(
+            "SELECT audit_lease_id, audit_mode, audit_expires_at "
+            "FROM v2_chain_state WHERE singleton"
+        ).fetchone() == (None, None, None)
+
+        with store.audit("ordinary") as next_reader:
+            assert next_reader.local_ids(1, None) == (1,)
+            bundle = next_reader.load_optional(1)
+            assert bundle is not None
+            assert bundle.header.submission_id == "s1"
