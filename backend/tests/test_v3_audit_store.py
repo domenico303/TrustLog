@@ -8,7 +8,7 @@ import pytest
 from psycopg import sql
 from psycopg_pool import ConnectionPool
 
-from app.adapters.persistence.v3_audit import reserve_audit
+from app.adapters.persistence.v3_audit import release_audit, reserve_audit
 from app.application.ports.v3 import CycleBusy
 
 
@@ -66,3 +66,31 @@ def test_two_connections_cannot_reserve_the_same_audit(audit_schema):
         """
     ).fetchone()
     assert state == (winners[0], "ordinary", True, True)
+
+
+def test_expired_owner_cannot_release_new_audit(audit_schema):
+    setup, schema = audit_schema
+    with ConnectionPool(
+        kwargs={"options": f"-c search_path={schema}"},
+        min_size=1, max_size=1, open=False,
+    ) as pool:
+        pool.open(wait=True, timeout=10)
+        first = reserve_audit(pool, "ordinary")
+        setup.execute(
+            "UPDATE v2_chain_state "
+            "SET audit_expires_at = clock_timestamp() - interval '1 second' "
+            "WHERE singleton"
+        )
+        assert release_audit(pool, first) is False
+
+        second = reserve_audit(pool, "ordinary")
+        assert second != first
+        assert release_audit(pool, first) is False
+
+        state_query = """
+            SELECT audit_lease_id, audit_mode, audit_expires_at > clock_timestamp()
+            FROM v2_chain_state WHERE singleton
+        """
+        assert setup.execute(state_query).fetchone() == (second, "ordinary", True)
+        assert release_audit(pool, second) is True
+        assert setup.execute(state_query).fetchone() == (None, None, None)
