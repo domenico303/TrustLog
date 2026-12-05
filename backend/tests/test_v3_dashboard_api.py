@@ -3,7 +3,6 @@ from unittest.mock import Mock
 import pytest
 from fastapi.testclient import TestClient
 
-from app.adapters.api.v3_dashboard import build_dashboard_router
 from tests.test_v2_api import login
 from tests.v2_support import make_harness
 
@@ -28,7 +27,7 @@ def dashboard():
     }
     read_summary = Mock(return_value=summary)
     app = make_harness().app()
-    app.include_router(build_dashboard_router(read_summary))
+    app.state.dashboard_summary = read_summary
     with TestClient(app, base_url="http://testserver") as client:
         yield client, read_summary, summary
 

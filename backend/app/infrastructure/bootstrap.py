@@ -33,7 +33,11 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from psycopg_pool import ConnectionPool
+    from app.infrastructure.v3_audit_wiring import V3AuditComponents
 
 from app.adapters.api.v2_context import CookiePolicy, SourceCredential, V2Components
 from app.application.ports.register_log import RegisterLogPort
@@ -81,6 +85,8 @@ class Container:
     register_log: RegisterLogPort | None
     close: Callable[[], None]
     v2: V2Components | None = None
+    pool: ConnectionPool | None = None
+    v3_audit: V3AuditComponents | None = None
 
 
 def read_secret(path: str | os.PathLike[str]) -> str:
@@ -326,8 +332,8 @@ def postgres_ports(settings: V2Settings, pool) -> V2Ports:
 def _optional_gateway(settings: V2Settings) -> AnchorGateway | None:
     try:
         return load_factory(settings.gateway_factory)()
-    except ConfigurationError as exc:
-        log.warning("anchor gateway not available, on-chain value not checked: %s", exc)
+    except (ConfigurationError, ValueError, OSError) as exc:
+        log.warning("Optional anchor gateway unavailable (%s)", type(exc).__name__)
         return None
 
 
@@ -418,8 +424,11 @@ def build_container(environ: Mapping[str, str] | None = None) -> Container:
             )
 
             register_log = RegisterLogUseCase(PostgresAuditLogRepository(pool))
+        from app.infrastructure.v3_audit_wiring import postgres_v3_audit
+
         v2 = build_v2_components(settings, postgres_ports(settings, pool), api_key)
+        v3 = postgres_v3_audit(v2, pool, environ)
     except BaseException:
         pool.close()
         raise
-    return Container(register_log=register_log, close=pool.close, v2=v2)
+    return Container(register_log=register_log, close=pool.close, v2=v2, pool=pool, v3_audit=v3)

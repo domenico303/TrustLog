@@ -41,7 +41,7 @@ from app.domain.v2 import BlockBundle
 
 DEFAULT_AUDIT_STORE_FACTORY = "app.adapters.persistence.v3_audit:build_audit_store"
 DEFAULT_LIST_BLOCKS = "app.adapters.persistence.v3_audit:list_blocks"
-DEFAULT_REPORT_STORE_FACTORY = "app.adapters.persistence.v3_audit:build_report_store"
+DEFAULT_REPORT_STORE_FACTORY = "app.adapters.persistence.v3_reports:PostgresReportStore"
 DEFAULT_EVIDENCE_DIGEST_FACTORY = "app.adapters.cryptography.v3_evidence:build_evidence_digest"
 DEFAULT_CHAIN_READER_FACTORY = "app.adapters.blockchain.v3_reader:build_chain_reader"
 

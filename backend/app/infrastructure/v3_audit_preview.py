@@ -107,7 +107,7 @@ def create_preview_app():
     def container():
         return Container(register_log=None, close=lambda: None, v2=holder["v2"])
 
-    app = create_app(app_env="development", container_factory=container)
+    app = create_app(app_env="development", container_factory=container, register_v3=False)
     build(app, state, state.scenario)
     holder["v2"] = app.state.v2  # il lifespan lo riassegna identico
     app.include_router(v3_verify.router)

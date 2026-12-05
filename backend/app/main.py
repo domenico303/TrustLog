@@ -13,19 +13,23 @@ registered. The V2 profile runs with ``APP_ENV=production``.
 from __future__ import annotations
 
 import os
+from functools import partial
+from pathlib import Path
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import RedirectResponse
 
 from app.adapters.api import acquisition, v2_acquisition, v2_admin
+from app.adapters.api import v3_dashboard, v3_reports, v3_verify
 from app.infrastructure.bootstrap import Container, build_container
 
 DEVELOPMENT = "development"
 
-_CONSOLE_PREFIXES = ("/login", "/auth/", "/admin", "/api/v2/admin")
+_CONSOLE_PREFIXES = ("/login", "/auth/", "/admin", "/api/v2/admin", "/api/v3/admin", "/console/")
 _CONSOLE_HEADERS = {
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",
@@ -40,6 +44,7 @@ _CONSOLE_HEADERS = {
 def create_app(
     app_env: str | None = None,
     container_factory: Callable[[], Container] = build_container,
+    *, register_v3: bool = True,
 ) -> FastAPI:
     env = os.environ.get("APP_ENV", "") if app_env is None else app_env
 
@@ -48,6 +53,17 @@ def create_app(
         container = container_factory()
         app.state.register_log = container.register_log
         app.state.v2 = container.v2
+        if container.v3_audit is not None:
+            app.state.v3_audit = container.v3_audit
+        if container.pool is not None and container.v3_audit is not None:
+            from app.adapters.persistence.v3_block_page import block_page
+            from app.adapters.persistence.v3_dashboard_store import dashboard_summary
+            app.state.dashboard_summary = partial(dashboard_summary, container.pool)
+            app.state.v3_reports = v3_reports.V3ReportsContext(
+                v3_reports.ReportConsultationService(
+                    container.v3_audit.reports, partial(block_page, container.pool)
+                )
+            )
         loop = container.v2.worker_loop if container.v2 else None
         if loop is not None:
             loop.start()
@@ -58,7 +74,7 @@ def create_app(
                 loop.stop()
             container.close()
 
-    app = FastAPI(title="TrustLog Chain", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="TrustLog Chain", version="0.3.0", lifespan=lifespan)
     app.add_exception_handler(
         RequestValidationError, acquisition.request_validation_exception_handler
     )
@@ -71,6 +87,11 @@ def create_app(
         if request.url.path.startswith(_CONSOLE_PREFIXES):
             for name, value in _CONSOLE_HEADERS.items():
                 response.headers[name] = value
+        if request.url.path.startswith("/console/"):
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+                "img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+            )
         v2 = getattr(request.app.state, "v2", None)
         if v2 is not None and v2.cookies.secure:
             response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
@@ -79,9 +100,39 @@ def create_app(
     app.include_router(v2_acquisition.router)
     app.include_router(v2_admin.router)
 
+    if register_v3:
+        def summary():
+            reader = getattr(app.state, "dashboard_summary", None)
+            if reader is None:
+                raise HTTPException(503, "Dashboard unavailable")
+            return reader()
+
+        app.include_router(v3_dashboard.build_dashboard_router(summary))
+        app.include_router(v3_verify.router)
+        app.include_router(v3_reports.router)
+
+        static = Path(__file__).parent / "static" / "v3"
+        assets = {
+            "shared/style.css", "shared/console.mjs", "shared/model.mjs",
+            "login/page.mjs", "login/demo.mjs", "login/session.mjs", "dashboard/api.mjs",
+            "dashboard/live.mjs", "verify/page.mjs", "verify/model.mjs", "reports/page.mjs",
+        }
+
+        @app.get("/console/", include_in_schema=False)
+        def console():
+            return FileResponse(static / "console.html", media_type="text/html")
+
+        @app.get("/console/{asset:path}", include_in_schema=False)
+        def console_asset(asset: str):
+            if asset not in assets:
+                raise HTTPException(404)
+            return FileResponse(static / asset, media_type=(
+                "text/javascript" if asset.endswith(".mjs") else "text/css"
+            ))
+
     @app.get("/", include_in_schema=False)
     def root() -> RedirectResponse:
-        return RedirectResponse("/admin", status_code=303)
+        return RedirectResponse("/console/" if register_v3 else "/admin", status_code=303)
 
     if env == DEVELOPMENT:
         app.include_router(acquisition.router)

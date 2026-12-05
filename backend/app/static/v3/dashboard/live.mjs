@@ -70,7 +70,7 @@ function showSummary(area, summary) {
     area.replaceChildren(fragment);
 }
 
-export function liveDashboard(view) {
+export function liveDashboard(view, onExpired) {
     const status = element("p", "Caricamento dashboard...", "muted");
     status.setAttribute("role", "status");
     const area = element("div");
@@ -107,9 +107,10 @@ export function liveDashboard(view) {
                 area.replaceChildren();
                 status.textContent = "Sessione scaduta. ";
                 const login = element("a", "Accedi di nuovo");
-                login.href = "/login";
+                login.href = "/console/#login";
                 status.append(login);
                 stop();
+                onExpired?.();
             } else if (error.status === 403) {
                 area.replaceChildren();
                 status.textContent = "Accesso alla dashboard negato.";
