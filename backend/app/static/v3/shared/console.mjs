@@ -52,7 +52,8 @@ async function render() {
     logout(root.querySelector('#leave'), session,
       message => { root.querySelector('[role=alert]').textContent = message; });
     const view = root.querySelector('#view');
-    if (page === 'dashboard') dispose = liveDashboard(view, signedOut);
+    if (page === 'dashboard') dispose = liveDashboard(view, signedOut,
+      id => session.api(`/api/v3/admin/blocks/${encodeURIComponent(id)}/recover`, {method: 'POST'}));
     else await ({verify, reports})[page](view, ctx, new URLSearchParams(query));
   } catch {
     if (ticket === revision) root.textContent = 'Console non disponibile. Ricarica la pagina per riprovare.';

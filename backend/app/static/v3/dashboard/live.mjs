@@ -13,7 +13,7 @@ function localTime(value) {
     return Number.isNaN(date.getTime()) ? "non disponibile" : date.toLocaleString("it-IT");
 }
 
-function showSummary(area, summary) {
+function showSummary(area, summary, recover) {
     const fragment = document.createDocumentFragment();
 
     const gate = element("section", undefined, "card");
@@ -42,6 +42,30 @@ function showSummary(area, summary) {
         const verify = element("a", "Verifica questi log", "btn");
         verify.href = "#verify?block_id=" + encodeURIComponent(incident.block_id);
         box.append(verify);
+        if (failed && recover) {
+            const retry = element("button", "Riprova ancoraggio", "btn");
+            const message = element("p", "");
+            message.setAttribute("role", "status");
+            retry.type = "button";
+            retry.onclick = async () => {
+                retry.disabled = true;
+                try {
+                    const result = await recover(incident.block_id);
+                    if (result.status === 202) {
+                        message.textContent = "Recupero in coda.";
+                        return;
+                    }
+                    message.textContent = result.status === 409
+                        ? "Stato cambiato o verifica in corso. Attendi il prossimo aggiornamento."
+                        : "Recupero non disponibile.";
+                } catch {
+                    message.textContent = "Richiesta interrotta. Verifica lo stato del blocco.";
+                } finally {
+                    retry.disabled = false;
+                }
+            };
+            box.append(retry, message);
+        }
         if (failed) {
             const recovery = element("a", "Apri gestione del blocco", "btn");
             recovery.href = "/admin/blocks/" + encodeURIComponent(incident.block_id);
@@ -70,7 +94,7 @@ function showSummary(area, summary) {
     area.replaceChildren(fragment);
 }
 
-export function liveDashboard(view, onExpired) {
+export function liveDashboard(view, onExpired, recover) {
     const status = element("p", "Caricamento dashboard...", "muted");
     status.setAttribute("role", "status");
     const area = element("div");
@@ -98,7 +122,7 @@ export function liveDashboard(view, onExpired) {
         try {
             const summary = await fetchDashboard({ signal: controller.signal });
             if (stopped || !view.isConnected) return;
-            showSummary(area, summary);
+            showSummary(area, summary, recover);
             hasData = true;
             status.textContent = "";
         } catch (error) {

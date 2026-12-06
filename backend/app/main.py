@@ -58,6 +58,8 @@ def create_app(
         if container.pool is not None and container.v3_audit is not None:
             from app.adapters.persistence.v3_block_page import block_page
             from app.adapters.persistence.v3_dashboard_store import dashboard_summary
+            from app.adapters.persistence.v2_anchors import PostgresAnchorStore
+            app.state.request_recovery = PostgresAnchorStore(container.pool).request_recovery
             app.state.dashboard_summary = partial(dashboard_summary, container.pool)
             app.state.v3_reports = v3_reports.V3ReportsContext(
                 v3_reports.ReportConsultationService(

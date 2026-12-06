@@ -68,6 +68,28 @@ def test_two_connections_cannot_reserve_the_same_audit(audit_schema):
     assert state == (winners[0], "ordinary", True, True)
 
 
+def _try_process_reservation(schema):
+    with ConnectionPool(kwargs={"options": f"-c search_path={schema}"}, min_size=1, max_size=1) as pool:
+        try:
+            reserve_audit(pool, "ordinary")
+        except CycleBusy:
+            return "busy"
+    return "acquired"
+
+
+def test_second_process_excluded_during_reserved_audit(audit_schema):
+    import multiprocessing
+    from concurrent.futures import ProcessPoolExecutor
+
+    _, schema = audit_schema
+    with ConnectionPool(kwargs={"options": f"-c search_path={schema}"}, min_size=1, max_size=1) as owner:
+        token = reserve_audit(owner, "ordinary")
+        with ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn")) as workers:
+            assert workers.submit(_try_process_reservation, schema).result(timeout=30) == "busy"
+            assert release_audit(owner, token)
+            assert workers.submit(_try_process_reservation, schema).result(timeout=30) == "acquired"
+
+
 def test_expired_owner_cannot_release_new_audit(audit_schema):
     setup, schema = audit_schema
     with ConnectionPool(
