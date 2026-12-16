@@ -82,3 +82,15 @@ python -m pytest
 ```
 
 The use-case and API tests use in-memory test doubles and do not need PostgreSQL.
+
+
+## Quick start for evaluation (Docker)
+
+Run from repository root in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\start_demo.ps1
+```
+
+Demo admin: `demo-admin` (password: `DemoAdmin2026!`). Console: `http://127.0.0.1:8000/console/`.
+
