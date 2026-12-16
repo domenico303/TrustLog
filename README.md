@@ -1,4 +1,4 @@
-# TrustLog — SAPD
+﻿# TrustLog — SAPD
 
 TrustLog is a university project for administrative audit logging with an **off-chain** data store and **on-chain** integrity anchoring. The backend follows a **Hexagonal Architecture (Ports & Adapters)**.
 
@@ -83,14 +83,34 @@ python -m pytest
 
 The use-case and API tests use in-memory test doubles and do not need PostgreSQL.
 
-
 ## Quick start for evaluation (Docker)
 
-Run from repository root in PowerShell:
+### Prerequisites
+- **Docker Desktop** installed and **running** before starting the project.
+- **PowerShell** on Windows (PostgreSQL and the backend run inside Docker containers).
+
+### 1. Start the stack
+From the repository root (`TrustLog`), run:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\start_demo.ps1
 ```
 
-Demo admin: `demo-admin` (password: `DemoAdmin2026!`). Console: `http://127.0.0.1:8000/console/`.
+The script generates missing local secret files under `secrets/` (without overwriting existing files or database data), starts the `db` and `backend` containers (`compose.yaml` + `compose.sepolia.yaml`), applies database migrations on `trustlog`, and ensures the demo administrator account is ready.
 
+### 2. Access the web console and credentials
+Open your browser at:
+
+- **Web Console**: `http://127.0.0.1:8000/console/``
+- **API Docs (Swagger)**: `[http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)``
+
+Sign in with the demo administrator credentials:
+- **Username**: `demo-admin`
+- **Password**: `DemoAdmin2026!`
+
+### 3. Stop the stack
+To stop the containers while preserving local secrets and database data:
+
+```powershell
+docker compose -f compose.yaml -f compose.sepolia.yaml down
+```
