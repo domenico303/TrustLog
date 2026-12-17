@@ -1,9 +1,15 @@
 ﻿param(
     [string]$AdminUser = "demo-admin",
-    [string]$AdminPass = "DemoAdmin2026!"
+    [string]$AdminPass = "DemoAdmin2026!",
+    [switch]$Sepolia
 )
 
 $ErrorActionPreference = "Stop"
+
+$overlay = if ($Sepolia) { "compose.sepolia.yaml" } else { "compose.simulated.yaml" }
+if ($Sepolia -and -not (Test-Path "secrets/sepolia_private_key.txt")) {
+    throw "Manca secrets/sepolia_private_key.txt (necessario con -Sepolia). Avvia senza -Sepolia per la demo standard con gateway simulato."
+}
 
 $py = if (Test-Path "backend/.venv/Scripts/python.exe") {
     "backend/.venv/Scripts/python.exe"
@@ -20,13 +26,13 @@ if ($py -eq "py -3.12") {
     & $py scripts/init_demo_secrets.py
 }
 
-Write-Host "[2/5] Avvio servizi Docker (compose.yaml + compose.sepolia.yaml)..."
-docker compose -f compose.yaml -f compose.sepolia.yaml up -d --build
+Write-Host "[2/5] Avvio servizi Docker (compose.yaml + $overlay)..."
+docker compose -f compose.yaml -f $overlay up -d --build
 
 Write-Host "[3/5] Attesa stato healthy del database..."
 $healthy = $false
 for ($i = 0; $i -lt 20; $i++) {
-    $psJson = docker compose -f compose.yaml -f compose.sepolia.yaml ps --format json
+    $psJson = docker compose -f compose.yaml -f $overlay ps --format json
     if ($psJson) {
         $items = $psJson | ConvertFrom-Json
         $db = $items | Where-Object { $_.Service -eq "db" }
@@ -50,7 +56,7 @@ if ($py -eq "py -3.12") {
 
 $prevEap = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
-$adminOut = ($AdminPass | docker compose -f compose.yaml -f compose.sepolia.yaml exec -T backend `
+$adminOut = ($AdminPass | docker compose -f compose.yaml -f $overlay exec -T backend `
     python -m app.infrastructure.create_admin --login $AdminUser --password-stdin 2>&1 | Out-String).Trim()
 $adminRc = $LASTEXITCODE
 $ErrorActionPreference = $prevEap

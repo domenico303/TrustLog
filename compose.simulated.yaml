@@ -1,0 +1,8 @@
+services:
+  backend:
+    environment:
+      TRUSTLOG_WORKER: "on"
+      TRUSTLOG_WORKER_INTERVAL: "2"
+      TRUSTLOG_WORKER_POLL: "1"
+      TRUSTLOG_GATEWAY_FACTORY: "app.infrastructure.v3_simulated:build_demo_simulated_gateway"
+      TRUSTLOG_V3_CHAIN_READER_FACTORY: "app.infrastructure.v3_simulated:build_demo_simulated_chain_reader"

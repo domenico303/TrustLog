@@ -249,3 +249,24 @@ class InMemoryEventCatalog:
 
     def load(self, block_id: int) -> BlockBundle:
         return self._db.blocks.load(block_id)
+
+
+# ---------------------------------------------------------------------- Demo Factories
+
+_DEMO_GATEWAY_LOCK = threading.Lock()
+_DEMO_GATEWAY: SimulatedAnchorGateway | None = None
+
+
+def build_demo_simulated_gateway() -> SimulatedAnchorGateway:
+    """Shared in-memory AnchorGateway for the default cross-platform demo stack."""
+    global _DEMO_GATEWAY
+    with _DEMO_GATEWAY_LOCK:
+        if _DEMO_GATEWAY is None:
+            _DEMO_GATEWAY = SimulatedAnchorGateway(confirmations_needed=1)
+        return _DEMO_GATEWAY
+
+
+def build_demo_simulated_chain_reader() -> SimulatedChainReader:
+    """Read-only ChainReader bound to the shared demo simulated gateway."""
+    return SimulatedChainReader(build_demo_simulated_gateway())
+

@@ -1,0 +1,8 @@
+# Automatically layered by scripts/start_demo.sh when running under Podman (e.g. Fedora/RHEL SELinux).
+services:
+  db:
+    security_opt:
+      - label=disable
+  backend:
+    security_opt:
+      - label=disable

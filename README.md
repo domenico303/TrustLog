@@ -4,99 +4,71 @@
 
 ## What the project does
 
-- **Authenticated Log Acquisition & Idempotency**: ingests audit events via REST APIs while preventing duplicate submissions.
-- **Confidentiality & Local Integrity**: encrypts sensitive payloads with **AES-256-GCM**, signs evidence artifacts, and links records sequentially via **SHA-256** hash chains.
-- **Batching & On-Chain Anchoring**: groups audit blocks into **Merkle trees** and anchors Merkle roots onto **Ethereum Sepolia**, tracking transaction status, retries, and reconciliation.
-- **Multi-Level Verification & Audit Reports**: verifies records, hash-chained blocks, and on-chain anchors, detects anomalies, and provides audit reports via the web console.
+- **Authenticated Log Acquisition & Idempotency**: ingests audit events via REST APIs while preventing duplicate submissions (`(source_id, submission_id)`).
+- **Confidentiality & Local Integrity**: encrypts sensitive payloads with **AES-256-GCM** (with canonical metadata as AAD), builds a **Merkle Tree** (`0x00`/`0x01` domain separation), links blocks sequentially via **SHA-256** hash chains, and signs each block hash with **Ed25519**.
+- **On-Chain Anchoring & Reconciliation**: anchors each sequential `block_hash` (committing to the block header, Merkle root, and `prev_hash`) onto `TrustLogAnchor` on **Ethereum Sepolia**, tracking transaction status, crash-safe retries (`prepare -> save_prepared -> broadcast`), and 2-confirmation anti-reorg checks.
+- **Multi-Level Verification & Audit Reports**: verifies records (L1), block structure/chain/signatures (L2), and on-chain anchors (L3 via read-only `SepoliaChainReader`), detects anomalies including last-block deletion, and persists audit reports in PostgreSQL for the web console.
 
 ## Repository structure
 
-```
-text
+```text
 TrustLog/
 |-- backend/app/               # domain, application (ports, use_cases), adapters (api, persistence, cryptography, blockchain), infrastructure
 |-- backend/tests/             # unit and integration tests
-|-- database/                  # SQL migrations and views
-|-- blockchain/                # smart contracts, deployment scripts, and contract tests
-|-- docs/                      # architecture and project documentation
-|-- scripts/                   # init_demo_secrets.py, migrate_v3.py, start_demo.ps1
-|-- compose.yaml               # base Docker Compose stack (PostgreSQL 16 + FastAPI)
-|-- compose.sepolia.yaml       # Sepolia overlay configuration
+|-- database/                  # SQL migrations (001..004) and views
+|-- blockchain/                # Solidity smart contract, Hardhat tests, deployment & live verification scripts
+|-- docs/                      # architecture, module reports, and v3_release.md
+|-- scripts/                   # init_demo_secrets.py, migrate_v2.py, migrate_v3.py, start_demo.ps1, start_demo.sh
+|-- compose.yaml               # base Compose stack (PostgreSQL 16 + FastAPI)
+|-- compose.simulated.yaml     # default demo overlay (simulated blockchain gateway, zero Sepolia keys needed)
+|-- compose.sepolia.yaml       # optional live Ethereum Sepolia overlay
 ```
 
 ## How to start (Evaluation / Demo)
 
 ### Prerequisites
-- **Docker Desktop** installed and **running** before starting the stack.
-- **PowerShell** on Windows (PostgreSQL 16 and FastAPI run inside Docker containers).
+- **Docker** (Docker Desktop on Windows/macOS, or Docker Engine / Podman with `podman-compose` + `podman-docker` on Linux) running before starting the stack.
+- **Python 3.12** (with `cryptography`, e.g., via `backend/.venv`) to initialize missing local demo secrets.
 
-### 1. Start the stack
-From the repository root (
-`
-TrustLog
-`
-), run:
+### 1. Start the stack (default: simulated blockchain gateway)
+This default mode runs **real PostgreSQL 16**, **real AES-256-GCM / Merkle / Ed25519 cryptography**, and the **full V3 Web Console**, using a simulated blockchain gateway so it works out of the box on any device without Ethereum private keys.
 
-```
-powershell
-`
-powershell -ExecutionPolicy Bypass -File .\scripts\start_demo.ps1
-`
-```
+- **Windows (PowerShell):**
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\scripts\start_demo.ps1
+  ```
+- **Linux / macOS (Bash):**
+  ```bash
+  chmod +x scripts/start_demo.sh
+  ./scripts/start_demo.sh
+  ```
 
-This script generates missing local secrets under 
-`
-secrets/
-`
- (without overwriting existing secrets or database data), starts 
-`
-db
-`
- and 
-`
-backend
-`
- via 
-`
-compose.yaml
-`
- and 
-`
-compose.sepolia.yaml
-`
-, applies migrations on 
-`
-trustlog
-`
-, and verifies the demo admin account and 
-`
-/console/
-`
-.
+Each startup script generates only missing local secrets under `secrets/` (never overwriting existing secrets or DB data), starts `db` and `backend`, applies migrations `001..004` on `trustlog`, ensures the demo admin account exists, and verifies `/console/`.
 
-### 2. Web console and credentials
-- **Web Console**: 
-`
-http://127.0.0.1:8000/console/
-`
-- **API Docs**: 
-`
-http://127.0.0.1:8000/docs
-`
-- **Username**: 
-`
-demo-admin
-`
-- **Password**: 
-`
-DemoAdmin2026!
-`
+### 2. Optional: live Ethereum Sepolia mode
+To anchor and verify against real Ethereum Sepolia (`compose.sepolia.yaml`), place the authorized wallet private key in `secrets/sepolia_private_key.txt` (never commit secrets!) and run:
 
-### 3. Stop the stack
+- **Windows (PowerShell):**
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\scripts\start_demo.ps1 -Sepolia
+  ```
+- **Linux / macOS (Bash):**
+  ```bash
+  ./scripts/start_demo.sh --sepolia
+  ```
 
-```
-powershell
-`
-docker compose -f compose.yaml -f compose.sepolia.yaml down
-`
-```
+### 3. Web console and credentials
+- **Web Console**: `http://127.0.0.1:8000/console/`
+- **API Docs (Swagger UI)**: `http://127.0.0.1:8000/docs`
+- **Username**: `demo-admin`
+- **Password**: `DemoAdmin2026!`
+
+### 4. Stop the stack
+- Default (simulated gateway):
+  ```bash
+  docker compose -f compose.yaml -f compose.simulated.yaml down
+  ```
+- Live Sepolia mode:
+  ```bash
+  docker compose -f compose.yaml -f compose.sepolia.yaml down
+  ```
