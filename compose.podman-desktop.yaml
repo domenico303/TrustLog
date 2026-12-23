@@ -1,0 +1,5 @@
+# Automatically layered by scripts/start_desktop_linux.sh when running under Podman (SELinux).
+services:
+  prepare:
+    security_opt:
+      - label=disable

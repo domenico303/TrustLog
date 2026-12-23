@@ -46,19 +46,19 @@ services:
       # - <security key secrets>
       # - <blockchain wallet / RPC secrets>
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${TRUSTLOG_HTTP_PORT:-8000}:8000"
 
 volumes:
   pgdata: {}
 
 secrets:
   aes_key:
-    file: ./secrets/evidence/aes_key
+    file: ${TRUSTLOG_SECRETS_DIR:-./secrets}/evidence/aes_key
   signing_seed:
-    file: ./secrets/evidence/signing_seed
+    file: ${TRUSTLOG_SECRETS_DIR:-./secrets}/evidence/signing_seed
   trusted_public_key:
-    file: ./secrets/evidence/trusted_public_key
+    file: ${TRUSTLOG_SECRETS_DIR:-./secrets}/evidence/trusted_public_key
   db_password:
-    file: ./secrets/db_password.txt
+    file: ${TRUSTLOG_SECRETS_DIR:-./secrets}/db_password.txt
   source_api_key:
-    file: ./secrets/source_api_key.txt
+    file: ${TRUSTLOG_SECRETS_DIR:-./secrets}/source_api_key.txt

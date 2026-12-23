@@ -12,6 +12,7 @@ scrittura del rapporto fallita.
 
 from __future__ import annotations
 
+import os
 import hashlib
 import threading
 from collections.abc import Iterator, Mapping
@@ -262,7 +263,12 @@ def build_demo_simulated_gateway() -> SimulatedAnchorGateway:
     global _DEMO_GATEWAY
     with _DEMO_GATEWAY_LOCK:
         if _DEMO_GATEWAY is None:
-            _DEMO_GATEWAY = SimulatedAnchorGateway(confirmations_needed=1)
+            state = os.environ.get("TRUSTLOG_SIM_STATE")
+            if state:
+                from app.infrastructure.persistent_sim_gateway import PersistentDemoGateway
+                _DEMO_GATEWAY = PersistentDemoGateway(state)
+            else:
+                _DEMO_GATEWAY = SimulatedAnchorGateway(confirmations_needed=1)
         return _DEMO_GATEWAY
 
 

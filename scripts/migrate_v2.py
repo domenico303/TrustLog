@@ -9,17 +9,13 @@ ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS = ROOT / "database" / "migrations"
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--database", required=True, choices=("trustlog_test", "trustlog"))
-    args = parser.parse_args()
-
+def migration_sql() -> str:
     initial = (MIGRATIONS / "001_test_acquisition.sql").read_text(encoding="utf-8-sig")
     migration = (MIGRATIONS / "002_v2.sql").read_text(encoding="utf-8-sig")
     checksum = hashlib.sha256(migration.encode("utf-8")).hexdigest()
 
     # The transaction lock serializes concurrent runs on the same database.
-    script = rf"""
+    return rf"""
 BEGIN;
 SET LOCAL search_path TO public;
 SELECT pg_advisory_xact_lock(43002);
@@ -69,12 +65,19 @@ COMMIT;
 \echo OK: migration 002 already applied
 \endif
 """
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--database", required=True, choices=("trustlog_test", "trustlog"))
+    args = parser.parse_args()
+
     command = [
         "docker", "compose", "exec", "-T", "db",
         "psql", "-X", "-v", "ON_ERROR_STOP=1",
         "-U", "trustlog", "-d", args.database,
     ]
-    return subprocess.run(command, cwd=ROOT, input=script.encode("utf-8")).returncode
+    return subprocess.run(command, cwd=ROOT, input=migration_sql().encode("utf-8")).returncode
 
 
 if __name__ == "__main__":

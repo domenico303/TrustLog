@@ -18,6 +18,8 @@ import getpass
 import os
 import sys
 
+from psycopg.errors import UniqueViolation
+
 from app.application.ports.v2 import AdminStore
 from app.application.use_cases.v2_admin_auth import AdminAuthentication
 from app.application.use_cases.v2_audit_trail import LoggingAuditTrail
@@ -40,6 +42,7 @@ def main(argv: list[str] | None = None, admin_store: AdminStore | None = None) -
     )
     parser.add_argument("--login", required=True)
     parser.add_argument("--password-stdin", action="store_true")
+    parser.add_argument("--if-missing", action="store_true")
     args = parser.parse_args(argv)
     pool = None
     if admin_store is None:
@@ -52,9 +55,17 @@ def main(argv: list[str] | None = None, admin_store: AdminStore | None = None) -
             return 2
         admin_store = PostgresAdminStore(pool)
     try:
+        if args.if_missing and admin_store.by_login(args.login) is not None:
+            print("Account already exists.")
+            return 0
         auth = AdminAuthentication(admin_store, Argon2idPasswordHasher(), LoggingAuditTrail())
         try:
             admin = auth.create_admin(args.login, _password(args.password_stdin))
+        except UniqueViolation as exc:
+            if args.if_missing and exc.diag.constraint_name == "admins_login_key":
+                print("Account already exists.")
+                return 0
+            raise
         except ValueError as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 2

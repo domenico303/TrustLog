@@ -37,12 +37,21 @@ VALUES ({version}, '{checksum}');
 """
 
 
+def migration_sql() -> str:
+    steps = [migration_step(version, name) for version, name in V3_MIGRATIONS]
+    return "\n".join([
+        "BEGIN;",
+        "SET LOCAL search_path TO public;",
+        "SELECT pg_advisory_xact_lock(43002);",
+        *steps,
+        "COMMIT;",
+    ])
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database", required=True, choices=("trustlog_test", "trustlog"))
     args = parser.parse_args()
-
-    steps = [migration_step(version, name) for version, name in V3_MIGRATIONS]
 
     v2 = subprocess.run(
         [sys.executable, str(ROOT / "scripts" / "migrate_v2.py"),
@@ -52,19 +61,12 @@ def main() -> int:
     if v2.returncode != 0:
         return v2.returncode
 
-    script = "\n".join([
-        "BEGIN;",
-        "SET LOCAL search_path TO public;",
-        "SELECT pg_advisory_xact_lock(43002);",
-        *steps,
-        "COMMIT;",
-    ])
     command = [
         "docker", "compose", "exec", "-T", "db",
         "psql", "-X", "-v", "ON_ERROR_STOP=1",
         "-U", "trustlog", "-d", args.database,
     ]
-    result = subprocess.run(command, cwd=ROOT, input=script.encode("utf-8"))
+    result = subprocess.run(command, cwd=ROOT, input=migration_sql().encode("utf-8"))
     if result.returncode == 0:
         print(f"OK: migrations 003 and 004 verified on {args.database}.")
     return result.returncode

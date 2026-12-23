@@ -35,6 +35,14 @@ done
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
+# Use the container-only, seeded entry point for Docker Compose on Linux.
+if [[ "$(uname -s)" == Linux ]] && docker compose version >/dev/null 2>&1 && ! docker --version | grep -qi podman; then
+  mode=simulated
+  if [[ "$USE_SEPOLIA" -eq 1 ]]; then mode=sepolia; fi
+  export TRUSTLOG_DEMO_ADMIN_USER="$ADMIN_USER" TRUSTLOG_DEMO_ADMIN_PASS="$ADMIN_PASS"
+  exec bash scripts/start_desktop_linux.sh "$mode"
+fi
+
 if [[ -x "backend/.venv/bin/python" ]]; then
   PY="backend/.venv/bin/python"
 elif command -v python3 >/dev/null 2>&1; then

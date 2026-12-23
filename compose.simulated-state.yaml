@@ -1,0 +1,8 @@
+services:
+  backend:
+    environment:
+      TRUSTLOG_SIM_STATE: /simchain/state.json
+    volumes:
+      - simchain:/simchain
+volumes:
+  simchain: {}

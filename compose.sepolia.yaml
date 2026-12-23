@@ -2,8 +2,8 @@ services:
   backend:
     environment:
       TRUSTLOG_WORKER: "on"
-      TRUSTLOG_CONTRACT_ADDRESS: "0x320b9aF38c66a9c10C103d11Df464964150cBe15"
-      SEPOLIA_RPC_URL: "https://ethereum-sepolia-rpc.publicnode.com"
+      TRUSTLOG_CONTRACT_ADDRESS: "${TRUSTLOG_CONTRACT_ADDRESS:-0x320b9aF38c66a9c10C103d11Df464964150cBe15}"
+      SEPOLIA_RPC_URL: "${SEPOLIA_RPC_URL:-https://ethereum-sepolia-rpc.publicnode.com}"
       SEPOLIA_PRIVATE_KEY_FILE: "/run/secrets/sepolia_private_key"
     secrets:
       - sepolia_private_key

@@ -1,0 +1,18 @@
+services:
+  prepare:
+    image: ${COMPOSE_PROJECT_NAME}-backend
+    build: ./backend
+    working_dir: /demo
+    command: ["python", "/demo/scripts/prepare_desktop.py"]
+    volumes:
+      - ${TRUSTLOG_SECRETS_DIR:-./secrets}:/demo/secrets
+      - ./scripts:/demo/scripts:ro
+      - ./database/migrations:/demo/database/migrations:ro
+      - desktop_sql:/bootstrap
+  db:
+    volumes:
+      - desktop_sql:/bootstrap:ro
+  backend:
+    image: ${COMPOSE_PROJECT_NAME}-backend
+volumes:
+  desktop_sql: {}
