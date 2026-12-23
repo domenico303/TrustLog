@@ -1,25 +1,53 @@
 // Schermata Verifica della console V3 (feature/audit-log-v3).
 //
-// Contratto del kit (shared/shell.mjs, fd4a736):
+// Contratto del kit (shared/shell.mjs):
 //   export function verify(view, ctx, query)
 //   ctx.nav(path)                 navigazione, es. 'reports?report_id=ID'
 //   ctx.fixture, ctx.scenario     dati e scenario della preview locale
 //   ctx.save(report)              storico dimostrativo della scheda
-// In più, per il backend reale la shell può passare:
-//   ctx.api.get(path, {signal}) / ctx.api.post(path, body, {signal}) → {status, data}
-//     (cookie di sessione e header X-CSRF-Token a carico del client comune)
-//   ctx.onSessionExpired()        su 401
-// Con ctx.api si usano solo le API autenticate (/api/v3/admin/events e /audits):
-// un errore del backend resta visibile, mai sostituito dalle fixture. Senza ctx.api
-// la pagina lavora sulle fixture del kit con shared/model.mjs, come la preview.
+// Con ctx.api si usano solo le API autenticate (/api/v3/admin/events e /audits).
 // Nessun innerHTML con dati: tutto il testo passa da textContent.
 
 import { makeReport } from '../shared/model.mjs';
 import {
   ANCHOR, VERDICT, applyPreselection, buildAuditBody, createState, demoEvents, describeError,
-  eventsPath, gateFromDashboard, gateFromScenario, key, pad, pageInfo, runLabel, summaryText,
-  toggle, validateFilters,
+  eventsPath, gateFromDashboard, gateFromScenario, key, pad, pageInfo, runLabel, summary,
+  summaryText, toggle, validateFilters,
 } from './model.mjs';
+
+const ALL_COMPANIES = '__ALL__';
+
+const ACTION_LABELS = {
+  login: 'Accesso (login)',
+  logout: 'Disconnessione (logout)',
+  read: 'Consultazione registro',
+  view: 'Consultazione registro',
+  query: 'Interrogazione archivio',
+  export: 'Esportazione dati',
+  create: 'Creazione risorsa',
+  update: 'Modifica configurazione',
+  delete: 'Eliminazione record',
+  role_change: 'Modifica privilegi',
+};
+
+function formatAction(actionType) {
+  if (!actionType) return '—';
+  const keyName = String(actionType).toLowerCase();
+  return ACTION_LABELS[keyName] || String(actionType);
+}
+
+function companyNameOf(item) {
+  const meta = item && typeof item.metadata === 'object' ? item.metadata : null;
+  const fromMeta = meta && typeof meta.azienda === 'string' ? meta.azienda.trim() : '';
+  if (fromMeta) return fromMeta;
+  const fromOrg = meta && typeof meta.company === 'string' ? meta.company.trim() : '';
+  if (fromOrg) return fromOrg;
+  return item.source_id || 'Altre fonti';
+}
+
+function plural(n, singular, pluralWord) {
+  return `${n} ${n === 1 ? singular : pluralWord}`;
+}
 
 function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
@@ -77,16 +105,71 @@ function demoSource(ctx) {
 export function verify(view, ctx, query = new URLSearchParams()) {
   const live = Boolean(ctx.api);
   const source = live ? apiSource(ctx) : demoSource(ctx);
-  // Come nella pagina di base del kit, in preview senza parametro si parte dal blocco 1.
   const params = new URLSearchParams(query);
   if (!live && !params.get('block_id')) params.set('block_id', String(ctx.fixture.events[0]?.block_id ?? 1));
   const state = createState(params);
+
+  // UI view state: active company filter & explicit L3 mode ('selected' | 'all' | 'custom')
+  let activeCompany = null;
+  let l3Mode = state.preselect ? 'selected' : 'selected';
   const refs = {};
   const alive = () => view.isConnected;
-  let listing = 0; // numero della richiesta elenco più recente
+  let listing = 0;
 
   const setMessage = (text) => { refs.msg.textContent = text ?? ''; };
-  const renderCount = () => { refs.count.textContent = summaryText(state.selected); };
+
+  function syncL3RangeFromSelection() {
+    if (l3Mode === 'selected') {
+      const s = summary(state.selected);
+      if (s.first !== null && s.last !== null) {
+        state.first = String(s.first);
+        state.last = String(s.last);
+      } else {
+        state.first = '1';
+        state.last = '';
+      }
+    } else if (l3Mode === 'all') {
+      state.first = '1';
+      state.last = '';
+    }
+    if (refs.firstInput) refs.firstInput.value = state.first;
+    if (refs.lastInput) refs.lastInput.value = state.last;
+    renderL3ModeUI();
+  }
+
+  function renderCount() {
+    const base = summaryText(state.selected);
+    refs.count.textContent = `${base} nei controlli locali`;
+    if (l3Mode === 'selected') syncL3RangeFromSelection();
+  }
+
+  function renderScopeCards() {
+    refs.cardLocal.className = `scope-card${state.scope === 'local' ? ' selected' : ''}`;
+    refs.cardFull.className = `scope-card${state.scope === 'full' ? ' selected' : ''}`;
+    refs.radioLocal.checked = state.scope === 'local';
+    refs.radioFull.checked = state.scope === 'full';
+    refs.range.hidden = state.scope !== 'full';
+  }
+
+  function renderL3ModeUI() {
+    if (!refs.btnL3Selected || !refs.btnL3All) return;
+    refs.btnL3Selected.className = `l3-mode-btn${l3Mode === 'selected' ? ' active' : ''}`;
+    refs.btnL3All.className = `l3-mode-btn${l3Mode === 'all' ? ' active' : ''}`;
+    if (l3Mode === 'selected') {
+      const s = summary(state.selected);
+      if (s.blocks.length === 1) {
+        refs.l3Note.textContent = `Confronto mirato: verifica solo il blocco #${pad(s.first)} contro l’hash ancorato su blockchain.`;
+      } else if (s.blocks.length > 1) {
+        refs.l3Note.textContent = `Confronto mirato: verifica i blocchi selezionati (dal #${pad(s.first)} al #${pad(s.last)}) contro la blockchain.`;
+      } else {
+        refs.l3Note.textContent = 'Seleziona uno o più log sopra: l’intervallo L3 si adatterà automaticamente ai soli blocchi scelti.';
+      }
+    } else if (l3Mode === 'all') {
+      refs.l3Note.textContent = 'Verifica l’intera catena dal blocco 1 all’ultimo ancorato: include anche i blocchi di altre aziende e rileva eventuali blocchi cancellati nel database locale (QAS-3B).';
+    } else {
+      refs.l3Note.textContent = 'Intervallo personalizzato: deve comprendere tutti i blocchi selezionati sopra. Lascia vuoto "Al blocco" per arrivare fino all’ultimo ancorato.';
+    }
+  }
 
   function renderRun() {
     const blocked = state.gate === 'anchoring';
@@ -96,31 +179,148 @@ export function verify(view, ctx, query = new URLSearchParams()) {
     refs.diag.hidden = state.mode !== 'diagnostic';
   }
 
-  function renderTable() {
-    const rows = state.items.map((item) => {
-      const k = key(item.block_id, item.position);
-      const anchor = ANCHOR[item.anchor_status] ?? { label: item.anchor_status ?? '—', tone: 'gray' };
-      return h('tr', {},
-        h('td', {}, h('input', {
-          type: 'checkbox', class: 'log', value: k, checked: state.selected.has(k),
-          'aria-label': `Seleziona evento ${item.event_id} del blocco ${pad(item.block_id)}, posizione ${item.position}`,
-          onchange: (e) => { toggle(state, item, e.target.checked); state.unsaved = null; renderCount(); renderUnsaved(); },
-        })),
-        h('td', {}, item.event_id, h('br'), h('small', {}, `posizione ${item.position}`)),
-        h('td', {}, `#${pad(item.block_id)}`),
-        h('td', {}, item.action_type ?? '—', h('br'), h('small', {}, `dichiarato da ${item.declared_admin_id ?? '—'}`)),
-        h('td', {}, item.source_id ?? '—', h('br'), h('small', {}, item.submission_id ?? '')),
-        h('td', {}, pill(anchor.label, anchor.tone)));
-    });
-    if (!rows.length) {
-      rows.push(h('tr', {}, h('td', { colspan: 6, class: 'muted' },
-        state.loading ? 'Caricamento…' : 'Nessun log corrisponde ai filtri.')));
+  function groupItemsByCompany() {
+    const companies = new Map();
+    for (const item of state.items) {
+      const name = companyNameOf(item);
+      if (!companies.has(name)) {
+        companies.set(name, { name, blockIds: new Set(), items: [] });
+      }
+      const entry = companies.get(name);
+      entry.blockIds.add(item.block_id);
+      entry.items.push(item);
     }
-    refs.tbody.replaceChildren(...rows);
+    return [...companies.values()];
+  }
+
+  function renderWorkspace() {
+    const companies = groupItemsByCompany();
+
+    // Pick default active company if none or no longer present
+    if (!companies.length) {
+      activeCompany = null;
+    } else if (activeCompany !== ALL_COMPANIES && !companies.some((c) => c.name === activeCompany)) {
+      activeCompany = companies[0].name;
+    }
+
+    // Left panel: Aziende
+    const companyButtons = [];
+    if (companies.length > 1) {
+      const totalBlocks = new Set(state.items.map((i) => i.block_id)).size;
+      companyButtons.push(
+        h('button', {
+          type: 'button',
+          class: `company-item${activeCompany === ALL_COMPANIES ? ' active' : ''}`,
+          onclick: () => { activeCompany = ALL_COMPANIES; renderWorkspace(); },
+        }, h('span', {}, 'Tutte le aziende'), h('small', {}, plural(totalBlocks, 'blocco', 'blocchi'))),
+      );
+    }
+    for (const c of companies) {
+      companyButtons.push(
+        h('button', {
+          type: 'button',
+          class: `company-item${activeCompany === c.name ? ' active' : ''}`,
+          onclick: () => { activeCompany = c.name; renderWorkspace(); },
+        }, h('span', {}, c.name), h('small', {}, plural(c.blockIds.size, 'blocco', 'blocchi'))),
+      );
+    }
+    if (!companyButtons.length) {
+      companyButtons.push(h('p', { class: 'muted' }, state.loading ? 'Caricamento…' : 'Nessuna azienda trovata.'));
+    }
+    refs.companyList.replaceChildren(...companyButtons);
+
+    // Right panel: Blocchi di <Azienda>
+    const visibleItems = activeCompany === ALL_COMPANIES
+      ? state.items
+      : state.items.filter((i) => companyNameOf(i) === activeCompany);
+
+    refs.blocksTitle.textContent = !activeCompany
+      ? 'Blocchi'
+      : activeCompany === ALL_COMPANIES
+        ? 'Tutti i blocchi'
+        : `Blocchi di ${activeCompany}`;
+
+    if (!visibleItems.length) {
+      refs.blocksArea.replaceChildren(
+        h('p', { class: 'muted', style: 'margin-top:12px' },
+          state.loading ? 'Caricamento log…' : 'Nessun log corrisponde ai filtri.'),
+      );
+    } else {
+      const blocksMap = new Map();
+      for (const item of visibleItems) {
+        if (!blocksMap.has(item.block_id)) blocksMap.set(item.block_id, []);
+        blocksMap.get(item.block_id).push(item);
+      }
+      const blockNodes = [];
+      for (const [blockId, events] of blocksMap.entries()) {
+        const firstEv = events[0];
+        const anchor = ANCHOR[firstEv.anchor_status] ?? { label: firstEv.anchor_status ?? '—', tone: 'gray' };
+        const allChecked = events.every((ev) => state.selected.has(key(ev.block_id, ev.position)));
+        const blockHeading = firstEv.submission_id
+          ? `Blocco #${pad(blockId)} · ${firstEv.submission_id}`
+          : `Blocco #${pad(blockId)}`;
+
+        const selectBlockBtn = h('button', {
+          type: 'button',
+          class: 'btn-ghost',
+          onclick: () => {
+            const nextState = !allChecked;
+            for (const ev of events) toggle(state, ev, nextState);
+            state.unsaved = null;
+            renderWorkspace();
+            renderCount();
+            renderUnsaved();
+          },
+        }, allChecked ? 'Deseleziona blocco' : 'Seleziona blocco');
+
+        const rows = events.map((item) => {
+          const k = key(item.block_id, item.position);
+          return h('tr', {},
+            h('td', { style: 'width:40px' }, h('input', {
+              type: 'checkbox',
+              class: 'log',
+              value: k,
+              checked: state.selected.has(k),
+              'aria-label': `Seleziona evento ${item.event_id} del blocco ${pad(item.block_id)}, posizione ${item.position}`,
+              onchange: (e) => {
+                toggle(state, item, e.target.checked);
+                state.unsaved = null;
+                renderWorkspace();
+                renderCount();
+                renderUnsaved();
+              },
+            })),
+            h('td', {}, h('strong', {}, item.event_id)),
+            h('td', {}, formatAction(item.action_type)),
+            h('td', {}, item.declared_admin_id ?? '—'));
+        });
+
+        blockNodes.push(
+          h('div', { class: 'block-group' },
+            h('div', { class: 'block-group-head' },
+              h('div', {},
+                h('h3', {}, blockHeading),
+                h('small', {}, `Sistema sorgente: ${firstEv.source_id ?? '—'} · ${events.length} log`)),
+              h('div', { class: 'block-group-right' },
+                pill(anchor.label, anchor.tone),
+                selectBlockBtn)),
+            h('div', { class: 'scroll' },
+              h('table', {},
+                h('thead', {}, h('tr', {},
+                  h('th', { scope: 'col', 'aria-label': 'Seleziona' }, ''),
+                  h('th', { scope: 'col' }, 'Evento'),
+                  h('th', { scope: 'col' }, 'Operazione registrata'),
+                  h('th', { scope: 'col' }, 'Account dichiarato'))),
+                h('tbody', {}, ...rows)))),
+        );
+      }
+      refs.blocksArea.replaceChildren(...blockNodes);
+    }
+
     refs.pageInfo.textContent = pageInfo(state);
     refs.prev.disabled = state.loading || state.offset === 0;
     refs.next.disabled = state.loading || state.offset + state.items.length >= state.total;
-    refs.table.setAttribute('aria-busy', String(state.loading));
+    refs.blocksArea.setAttribute('aria-busy', String(state.loading));
   }
 
   function renderUnsaved() {
@@ -141,20 +341,27 @@ export function verify(view, ctx, query = new URLSearchParams()) {
     if (invalid) { setMessage(invalid); return; }
     const ticket = ++listing;
     state.loading = true;
-    renderTable();
+    renderWorkspace();
     const { status, data } = await source.listEvents(state);
-    if (!alive() || ticket !== listing) return; // pagina lasciata o richiesta superata
+    if (!alive() || ticket !== listing) return;
     state.loading = false;
     if (status === 200) {
       state.items = data.items ?? [];
       state.total = data.total ?? 0;
+      const targetBlock = state.preselect;
       applyPreselection(state);
+      if (targetBlock !== null) {
+        const match = state.items.find((i) => i.block_id === targetBlock);
+        if (match) activeCompany = companyNameOf(match);
+      }
     } else {
       if (status === 401) ctx.onSessionExpired?.();
-      state.items = []; state.total = 0;
+      state.items = [];
+      state.total = 0;
       setMessage(`Elenco dei log non disponibile. ${describeError(status, data).text}`);
     }
-    renderTable(); renderCount();
+    renderWorkspace();
+    renderCount();
   }
 
   async function loadGate() {
@@ -169,12 +376,15 @@ export function verify(view, ctx, query = new URLSearchParams()) {
     if (state.busy) return;
     const built = buildAuditBody(state);
     if (!built.ok) { setMessage(built.error); return; }
-    state.busy = true; state.unsaved = null;
-    setMessage(''); renderRun(); renderUnsaved();
+    state.busy = true;
+    state.unsaved = null;
+    setMessage('');
+    renderRun();
+    renderUnsaved();
     let result;
     try {
       result = await source.runAudit(built.body);
-    } catch (error) {
+    } catch {
       result = { status: 0, data: null };
     }
     if (!alive()) return;
@@ -190,70 +400,218 @@ export function verify(view, ctx, query = new URLSearchParams()) {
     if (err.action === 'ordinary') { state.mode = 'ordinary'; state.gate = 'open'; }
     if (status === 409 && data?.reason === 'anchoring_in_progress') state.gate = 'anchoring';
     if (err.action === 'unsaved') state.unsaved = data?.report ?? null;
-    setMessage(err.text); renderRun(); renderUnsaved();
+    setMessage(err.text);
+    renderRun();
+    renderUnsaved();
   }
 
-  // ------------------------------------------------------------------ struttura
-  const filterInput = (name, label, attrs = {}) => h('label', {}, label, ' ', h('input', {
-    name, value: state.filters[name], autocomplete: 'off', ...attrs,
-    oninput: (e) => { state.filters[name] = e.target.value; },
-  }));
+  // ------------------------------------------------------------------ UI structure
+  const filterInputs = {};
+  const filterField = (name, label, placeholder, extra = {}) => {
+    const input = h('input', {
+      name,
+      value: state.filters[name],
+      placeholder,
+      autocomplete: 'off',
+      oninput: (e) => { state.filters[name] = e.target.value; },
+      ...extra,
+    });
+    filterInputs[name] = input;
+    return h('div', { class: 'filter-field' }, h('label', {}, label), input);
+  };
 
-  refs.table = h('table', {},
-    h('thead', {}, h('tr', {}, ['Includi', 'Evento', 'Blocco', 'Azione dichiarata', 'Fonte / invio', 'Ancoraggio']
-      .map((t) => h('th', { scope: 'col' }, t)))),
-    refs.tbody = h('tbody'));
+  const resetBtn = h('button', {
+    type: 'button',
+    onclick: () => {
+      state.filters.source_id = '';
+      state.filters.submission_id = '';
+      state.filters.block_id = '';
+      filterInputs.source_id.value = '';
+      filterInputs.submission_id.value = '';
+      filterInputs.block_id.value = '';
+      state.offset = 0;
+      activeCompany = null;
+      setMessage('');
+      loadEvents();
+    },
+  }, 'Tutti');
+
+  const filtersForm = h('form', {
+    class: 'filter-bar',
+    onsubmit: (e) => {
+      e.preventDefault();
+      state.offset = 0;
+      activeCompany = null;
+      setMessage('');
+      loadEvents();
+    },
+  },
+  filterField('source_id', 'Fonte', 'Es. pam-demo'),
+  filterField('submission_id', 'Invio', 'Es. Test L1'),
+  filterField('block_id', 'Blocco', 'Es. 2', { inputmode: 'numeric' }),
+  h('div', { class: 'filter-actions' },
+    h('button', { type: 'submit' }, 'Filtra'),
+    resetBtn));
+
+  refs.companyList = h('div', { class: 'company-list' });
+  refs.blocksTitle = h('h2', {}, 'Blocchi');
+  refs.blocksArea = h('div', {});
   refs.prev = h('button', { type: 'button', onclick: () => { state.offset = Math.max(0, state.offset - state.limit); loadEvents(); } }, '← Precedenti');
   refs.next = h('button', { type: 'button', onclick: () => { state.offset += state.limit; loadEvents(); } }, 'Successivi →');
   refs.pageInfo = h('small', { 'aria-live': 'polite' });
-  refs.count = h('span', { id: 'num', 'aria-live': 'polite' });
-  refs.msg = h('p', { id: 'msg', role: 'alert' });
-  refs.run = h('button', { class: 'primary', id: 'run', type: 'button', onclick: run });
-  refs.suspended = h('p', { hidden: true }, 'Audit sospeso durante l’ancoraggio.');
-  refs.diag = h('p', { class: 'muted', hidden: true },
-    'Modalità diagnostica: ammessa dopo un ancoraggio fallito, con il recupero fermo. Le acquisizioni restano sospese.');
-  refs.unsaved = h('section', { class: 'card', hidden: true, 'aria-live': 'polite' });
-  refs.range = h('div', { class: 'detail', hidden: true },
-    'Copertura L3 per ID di blocco ',
-    h('label', {}, 'da ', h('input', { id: 'first', type: 'number', min: 1, value: state.first,
-      oninput: (e) => { state.first = e.target.value; } })),
-    ' ',
-    h('label', {}, 'a ', h('input', { id: 'last', type: 'number', min: 1, value: state.last,
-      placeholder: 'tutti', oninput: (e) => { state.last = e.target.value; } })),
-    h('p', { class: 'muted' }, 'Lascia vuoto "a" per l’intera copertura locale e confermata. L’intervallo include anche gli ID assenti dall’archivio locale.'));
 
-  const filters = h('form', { class: 'row filters', onsubmit: (e) => {
-    e.preventDefault(); state.offset = 0; setMessage(''); loadEvents();
-  } },
-  filterInput('source_id', 'Fonte', { placeholder: 'pam-demo' }),
-  filterInput('submission_id', 'Invio', { placeholder: 'v2-001' }),
-  filterInput('block_id', 'Blocco', { inputmode: 'numeric', size: 6 }),
-  h('button', { type: 'submit' }, 'Filtra'));
-
-  const scopes = h('fieldset', {}, h('legend', {}, 'Verifica'),
-    ...[['local', 'Locale · L1 e L2'], ['full', 'Completa · anche L3']].map(([value, label]) =>
-      h('label', { class: 'choice' }, h('input', {
-        type: 'radio', name: 'scope', value, checked: state.scope === value,
-        onchange: () => { state.scope = value; refs.range.hidden = value !== 'full'; },
-      }), label)));
-
-  view.replaceChildren(
+  const workspaceGrid = h('div', { class: 'verify-grid' },
     h('section', { class: 'card' },
-      h('h2', {}, 'Seleziona i log'),
-      h('p', { class: 'muted' }, 'L1 controlla i record selezionati. L2 verifica tutti gli eventi dei blocchi che li contengono. L3 confronta l’intervallo con il contratto.'),
-      filters,
-      h('div', { class: 'scroll' }, refs.table),
+      h('h2', {}, 'Aziende'),
+      refs.companyList),
+    h('section', { class: 'card' },
+      refs.blocksTitle,
+      refs.blocksArea,
       h('div', { class: 'row action' },
         h('span', {},
-          h('button', { type: 'button', onclick: () => { state.items.forEach((i) => toggle(state, i, true)); renderTable(); renderCount(); } }, 'Seleziona pagina'),
+          h('button', {
+            type: 'button',
+            onclick: () => {
+              const target = activeCompany === ALL_COMPANIES || !activeCompany
+                ? state.items
+                : state.items.filter((i) => companyNameOf(i) === activeCompany);
+              target.forEach((i) => toggle(state, i, true));
+              renderWorkspace();
+              renderCount();
+            },
+          }, 'Seleziona visibili'),
           ' ',
-          h('button', { type: 'button', onclick: () => { state.selected.clear(); renderTable(); renderCount(); } }, 'Deseleziona tutto')),
-        h('span', {}, refs.prev, ' ', refs.pageInfo, ' ', refs.next)),
-      scopes, refs.range, refs.diag,
-      h('div', { class: 'action row' }, refs.count, refs.run),
-      refs.suspended, refs.msg),
+          h('button', {
+            type: 'button',
+            onclick: () => {
+              state.selected.clear();
+              renderWorkspace();
+              renderCount();
+            },
+          }, 'Deseleziona tutto')),
+        h('span', {}, refs.prev, ' ', refs.pageInfo, ' ', refs.next))));
+
+  // Scope cards ("Come vuoi verificare i dati?")
+  refs.radioLocal = h('input', {
+    type: 'radio',
+    name: 'scope',
+    value: 'local',
+    checked: state.scope === 'local',
+    onchange: () => {
+      state.scope = 'local';
+      renderScopeCards();
+    },
+  });
+  refs.radioFull = h('input', {
+    type: 'radio',
+    name: 'scope',
+    value: 'full',
+    checked: state.scope === 'full',
+    onchange: () => {
+      state.scope = 'full';
+      syncL3RangeFromSelection();
+      renderScopeCards();
+    },
+  });
+
+  refs.cardLocal = h('label', { class: 'scope-card selected' },
+    refs.radioLocal,
+    h('div', {},
+      h('strong', {}, 'Controlla i dati locali'),
+      h('small', {}, 'L1 verifica i log selezionati.'),
+      h('small', {}, 'L2 controlla tutti gli eventi dei blocchi coinvolti.')));
+
+  refs.cardFull = h('label', { class: 'scope-card' },
+    refs.radioFull,
+    h('div', {},
+      h('strong', {}, 'Confronta anche con la blockchain'),
+      h('small', {}, 'Esegue gli stessi controlli locali e aggiunge L3.'),
+      h('small', {}, 'L3 confronta i blocchi con il riferimento di ancoraggio.')));
+
+  // L3 mode toggle (single/selected blocks vs full chain) + numeric range inputs
+  refs.btnL3Selected = h('button', {
+    type: 'button',
+    class: 'l3-mode-btn active',
+    onclick: () => {
+      l3Mode = 'selected';
+      syncL3RangeFromSelection();
+    },
+  }, 'Solo i blocchi selezionati');
+
+  refs.btnL3All = h('button', {
+    type: 'button',
+    class: 'l3-mode-btn',
+    onclick: () => {
+      l3Mode = 'all';
+      syncL3RangeFromSelection();
+    },
+  }, 'Tutta la catena (dal blocco 1 all’ultimo)');
+
+  refs.firstInput = h('input', {
+    id: 'first',
+    type: 'number',
+    min: 1,
+    value: state.first,
+    oninput: (e) => {
+      state.first = e.target.value;
+      l3Mode = 'custom';
+      renderL3ModeUI();
+    },
+  });
+
+  refs.lastInput = h('input', {
+    id: 'last',
+    type: 'number',
+    min: 1,
+    value: state.last,
+    placeholder: 'Ultimo disponibile',
+    oninput: (e) => {
+      state.last = e.target.value;
+      l3Mode = 'custom';
+      renderL3ModeUI();
+    },
+  });
+
+  refs.l3Note = h('p', { class: 'l3-note' });
+
+  refs.range = h('div', { class: 'l3-panel', hidden: true },
+    h('div', { class: 'l3-top' },
+      h('div', {},
+        h('strong', {}, 'Ambito del confronto L3'),
+        h('div', { class: 'l3-mode-group' }, refs.btnL3Selected, refs.btnL3All)),
+      h('div', { class: 'l3-inputs' },
+        h('label', {}, 'Dal blocco', refs.firstInput),
+        h('label', {}, 'Al blocco', refs.lastInput))),
+    refs.l3Note);
+
+  refs.count = h('span', { id: 'num', class: 'muted', 'aria-live': 'polite' });
+  refs.msg = h('p', { id: 'msg', role: 'alert' });
+  refs.run = h('button', { class: 'primary', id: 'run', type: 'button', onclick: run });
+  refs.suspended = h('p', { hidden: true, class: 'muted' }, 'Audit sospeso durante l’ancoraggio.');
+  refs.diag = h('p', { class: 'muted', hidden: true, style: 'margin-top:10px' },
+    'Modalità diagnostica: ammessa dopo un ancoraggio fallito, con il recupero fermo. Le acquisizioni restano sospese.');
+  refs.unsaved = h('section', { class: 'card', hidden: true, 'aria-live': 'polite' });
+
+  const verifyCard = h('section', { class: 'card' },
+    h('h2', {}, 'Come vuoi verificare i dati?'),
+    h('fieldset', {},
+      h('div', { class: 'scope-grid' }, refs.cardLocal, refs.cardFull)),
+    refs.range,
+    refs.diag,
+    h('div', { class: 'verify-footer' }, refs.count, refs.run),
+    refs.suspended,
+    refs.msg);
+
+  view.replaceChildren(
+    h('section', { class: 'card' }, filtersForm),
+    workspaceGrid,
+    verifyCard,
     refs.unsaved);
 
-  renderTable(); renderCount(); renderRun();
+  renderScopeCards();
+  renderL3ModeUI();
+  renderWorkspace();
+  renderCount();
+  renderRun();
   return Promise.all([loadEvents(), loadGate()]);
 }

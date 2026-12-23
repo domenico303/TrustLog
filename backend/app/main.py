@@ -63,7 +63,9 @@ def create_app(
             app.state.dashboard_summary = partial(dashboard_summary, container.pool)
             app.state.v3_reports = v3_reports.V3ReportsContext(
                 v3_reports.ReportConsultationService(
-                    container.v3_audit.reports, partial(block_page, container.pool)
+                    container.v3_audit.reports,
+                    partial(block_page, container.pool),
+                    rate_provider=v3_reports.CachedEthEurRateProvider(),
                 )
             )
         loop = container.v2.worker_loop if container.v2 else None

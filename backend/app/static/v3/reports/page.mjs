@@ -25,6 +25,12 @@ const FINDING_LABELS = {
 
 const SEPOLIA_EXPLORER = 'https://sepolia.etherscan.io';
 const DEFAULT_PAGE_SIZE = 10;
+const BLOCKS_FETCH_LIMIT = 50;
+
+// Stima indicativa per ancoraggio anchorBlock(uint256, bytes32) su Ethereum:
+// ~50.000 gas a prezzo medio di riferimento (Sepolia testnet e gratuita).
+const REF_ETH_EUR_RATE = 2760.5;
+const EST_SEPOLIA_TX_ETH = 0.00012;
 
 function padBlock(id) {
   return '#' + String(id).padStart(3, '0');
@@ -37,15 +43,86 @@ function makePill(text, cls = '') {
   return span;
 }
 
-function makeLink(text, href, external = false) {
+function makeLink(text, href, external = false, cls = '') {
   const a = document.createElement('a');
   a.textContent = text;
   a.href = href;
+  if (cls) a.className = cls;
   if (external) {
     a.target = '_blank';
     a.rel = 'noopener noreferrer';
   }
   return a;
+}
+
+function formatDateTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  const pad2 = n => String(n).padStart(2, '0');
+  return (
+    d.getFullYear() +
+    '-' +
+    pad2(d.getMonth() + 1) +
+    '-' +
+    pad2(d.getDate()) +
+    ' ' +
+    pad2(d.getHours()) +
+    ':' +
+    pad2(d.getMinutes()) +
+    ':' +
+    pad2(d.getSeconds())
+  );
+}
+
+function formatEur(amount) {
+  return '€ ' + amount.toFixed(2).replace('.', ',');
+}
+
+function formatRateEur(rate) {
+  const [intPart, decPart] = rate.toFixed(2).split('.');
+  const withDots = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return '€ ' + withDots + ',' + decPart;
+}
+
+function estimateTxCost(block, ethEur = null) {
+  if (block.anchor_status !== 'confirmed') {
+    return {
+      shortText: block.anchor_status === 'failed' ? 'Non ancorato' : 'In attesa',
+      detailText: 'Nessuna transazione confermata',
+      chipText: 'Nessun costo registrato',
+      isSepolia: false,
+    };
+  }
+  const hasRealHash = typeof block.tx_hash === 'string' && /^0x[0-9a-fA-F]{64}$/.test(block.tx_hash);
+  const isSimulated = block.chain_id === 31337 || (!hasRealHash && block.chain_id !== 11155111);
+  if (isSimulated) {
+    return {
+      shortText: '0,00000 ETH (€ 0,00)',
+      detailText: '0,00000 ETH (€ 0,00) [Gateway simulato]',
+      chipText: 'Simulato · € 0,00',
+      isSepolia: false,
+    };
+  }
+  const liveRate = ethEur && typeof ethEur.rate === 'number' && ethEur.rate > 0 ? ethEur.rate : REF_ETH_EUR_RATE;
+  const isLive = Boolean(ethEur && ethEur.source && ethEur.source !== 'fallback');
+  const rateLabel = isLive
+    ? 'Cambio live ' + ethEur.source + ': 1 ETH = ' + formatRateEur(liveRate)
+    : 'Cambio rif.: 1 ETH = ' + formatRateEur(liveRate);
+  const eur = EST_SEPOLIA_TX_ETH * liveRate;
+  return {
+    shortText: '~' + EST_SEPOLIA_TX_ETH.toFixed(5) + ' ETH (≈ ' + formatEur(eur) + ')',
+    detailText:
+      '~' +
+      EST_SEPOLIA_TX_ETH.toFixed(5) +
+      ' ETH (≈ ' +
+      formatEur(eur) +
+      ') [' +
+      rateLabel +
+      ' · Testnet Sepolia gratuita]',
+    chipText: isLive ? '€ Cambio live EUR' : '€ Costo stimato in EUR',
+    isSepolia: true,
+  };
 }
 
 function explorerTxUrl(txHash, chainId = 11155111) {
@@ -122,16 +199,107 @@ function isApiMode(ctx) {
   return Boolean(ctx && (ctx.mode === 'api' || ctx.api || ctx.useApi === true || typeof ctx.fetch === 'function'));
 }
 
-function renderConfirmedBlocks(section, blocks, allReports, ctx) {
+function navigateToVerify(ctx, blockId) {
+  const target = 'verify?block_id=' + encodeURIComponent(String(blockId));
+  if (typeof ctx.nav === 'function') ctx.nav(target);
+  else location.hash = target;
+}
+
+function collectBlockAnomalies(allReports) {
+  const map = new Map();
+  for (const r of allReports || []) {
+    const findings = Array.isArray(r.findings) ? r.findings : [];
+    for (const f of findings) {
+      if (f && f.verdict === 'anomalous' && f.block_id !== undefined && f.block_id !== null) {
+        const bid = Number(f.block_id);
+        if (!map.has(bid)) {
+          map.set(bid, {
+            reportId: r.report_id,
+            checkedAt: r.checked_at,
+            levels: r.levels || {},
+            findings: [],
+          });
+        }
+        const entry = map.get(bid);
+        if (entry.reportId === r.report_id) {
+          entry.findings.push(f);
+        }
+      }
+    }
+    const missing = (r.coverage && Array.isArray(r.coverage.missing_ids)) ? r.coverage.missing_ids : [];
+    for (const rawId of missing) {
+      const bid = Number(rawId);
+      if (!map.has(bid)) {
+        map.set(bid, {
+          reportId: r.report_id,
+          checkedAt: r.checked_at,
+          levels: r.levels || {},
+          findings: [{ level: 3, verdict: 'anomalous', code: 'missing_local_block', block_id: bid, position: null }],
+        });
+      }
+    }
+  }
+  return map;
+}
+
+function hasAuditAnomaly(lastAudit, anomalyEntry) {
+  if (anomalyEntry) return true;
+  if (!lastAudit || !lastAudit.levels) return false;
+  return Object.values(lastAudit.levels).includes('anomalous');
+}
+
+function integritySummary(lastAudit, anomalyEntry) {
+  if (anomalyEntry && anomalyEntry.findings.length) {
+    const first = anomalyEntry.findings[0];
+    const label = 'Anomalia L' + String(first.level ?? '?') + ' · ' + (FINDING_LABELS[first.code] || first.code);
+    return { text: label, tone: 'bad' };
+  }
+  if (!lastAudit || !lastAudit.levels) {
+    return { text: 'Mai verificato', tone: 'gray' };
+  }
+  const vals = Object.values(lastAudit.levels);
+  if (vals.includes('anomalous')) return { text: 'Anomalia rilevata', tone: 'bad' };
+  if (vals.includes('inconclusive')) return { text: 'Verifica inconclusiva', tone: 'wait' };
+  if (vals.includes('passed')) return { text: 'Verificata con successo', tone: '' };
+  return { text: 'Mai verificato', tone: 'gray' };
+}
+
+function makeKvLine(label, valueNodeOrText) {
+  const p = document.createElement('p');
+  p.className = 'detail-kv';
+  const strong = document.createElement('strong');
+  strong.textContent = label + ': ';
+  p.append(strong);
+  if (typeof valueNodeOrText === 'string') {
+    p.append(valueNodeOrText);
+  } else if (valueNodeOrText) {
+    p.append(valueNodeOrText);
+  }
+  return p;
+}
+
+function renderBlocksCard(section, blocks, allReports, anomalyMap, activeTab, ctx, ethEur = null) {
   section.textContent = '';
+
+  const titles = {
+    confirmed: 'Blocchi ancorati',
+    unconfirmed: 'Blocchi non ancorati',
+    anomalies: 'Anomalie rilevate',
+  };
+  const emptyMessages = {
+    confirmed: 'Nessun blocco confermato in archivio.',
+    unconfirmed: 'Nessun blocco pendente o fallito.',
+    anomalies: 'Nessuna anomalia rilevata nelle verifiche eseguite.',
+  };
+
   const heading = document.createElement('h2');
-  heading.textContent = 'Blocchi ancorati';
+  heading.textContent = titles[activeTab] || 'Blocchi ancorati';
   section.append(heading);
 
   if (!blocks.length) {
     const empty = document.createElement('p');
     empty.className = 'muted';
-    empty.textContent = 'Nessun blocco confermato in archivio.';
+    empty.textContent = emptyMessages[activeTab] || 'Nessun blocco disponibile.';
     section.append(empty);
     return;
   }
@@ -141,7 +309,8 @@ function renderConfirmedBlocks(section, blocks, allReports, ctx) {
   const table = document.createElement('table');
   const thead = document.createElement('thead');
   const headRow = document.createElement('tr');
-  for (const label of ['Blocco', 'Fonte', 'Log', 'Confermato alle', 'Ultima verifica', 'Azione']) {
+  const timeHeader = activeTab === 'unconfirmed' ? 'Stato' : 'Confermato alle';
+  for (const label of ['Blocco', 'Fonte', 'Log', timeHeader, 'Costo Transazione', 'Ultima verifica', 'Azione']) {
     const th = document.createElement('th');
     th.textContent = label;
     headRow.append(th);
@@ -155,21 +324,45 @@ function renderConfirmedBlocks(section, blocks, allReports, ctx) {
       b.last_audit !== undefined
         ? b.last_audit
         : allReports.find(r => reportMatchesBlock(r, b.block_id)) || null;
+    const anomalyEntry = anomalyMap.get(Number(b.block_id)) || null;
+    const cost = estimateTxCost(b, ethEur);
 
     const idCell = tr.insertCell();
     idCell.textContent = padBlock(b.block_id);
+
     const sourceCell = tr.insertCell();
     sourceCell.textContent = b.source_id || '—';
+
     const countCell = tr.insertCell();
-    countCell.textContent = String(b.event_count ?? '—');
+    countCell.textContent = b.event_count !== undefined && b.event_count !== null ? String(b.event_count) : '—';
+
     const timeCell = tr.insertCell();
-    timeCell.textContent = b.confirmed_at || '—';
+    if (b.anchor_status === 'confirmed') {
+      timeCell.textContent = formatDateTime(b.confirmed_at);
+    } else if (b.anchor_status === 'failed') {
+      timeCell.append(makePill('Fallito', 'bad'));
+    } else if (b.anchor_status === 'pending') {
+      timeCell.append(makePill('Pendente', 'wait'));
+    } else {
+      timeCell.append(makePill('Assente locale', 'bad'));
+    }
+
+    const costCell = tr.insertCell();
+    costCell.className = 'cost-cell';
+    costCell.textContent = cost.shortText;
 
     const auditCell = tr.insertCell();
-    if (lastAudit && lastAudit.report_id) {
+    if (anomalyEntry) {
       auditCell.append(
         makeLink(
-          lastAudit.checked_at || lastAudit.report_id,
+          'Anomalia · ' + formatDateTime(anomalyEntry.checkedAt),
+          buildReportsHash({ reportId: anomalyEntry.reportId })
+        )
+      );
+    } else if (lastAudit && lastAudit.report_id) {
+      auditCell.append(
+        makeLink(
+          formatDateTime(lastAudit.checked_at) || lastAudit.report_id,
           buildReportsHash({ reportId: lastAudit.report_id })
         )
       );
@@ -180,13 +373,11 @@ function renderConfirmedBlocks(section, blocks, allReports, ctx) {
     const actionCell = tr.insertCell();
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.textContent = 'Verifica questi log';
-    btn.onclick = () => {
-      const target = 'verify?block_id=' + encodeURIComponent(String(b.block_id));
-      if (typeof ctx.nav === 'function') ctx.nav(target);
-      else location.hash = target;
-    };
+    btn.className = 'btn-ghost';
+    btn.textContent = '↗ Verifica';
+    btn.onclick = () => navigateToVerify(ctx, b.block_id);
     actionCell.append(btn);
+
     tbody.append(tr);
   }
 
@@ -194,45 +385,123 @@ function renderConfirmedBlocks(section, blocks, allReports, ctx) {
   scroll.append(table);
   section.append(scroll);
 
-  for (const b of blocks) {
+  for (let idx = 0; idx < blocks.length; idx++) {
+    const b = blocks[idx];
+    const lastAudit =
+      b.last_audit !== undefined
+        ? b.last_audit
+        : allReports.find(r => reportMatchesBlock(r, b.block_id)) || null;
+    const anomalyEntry = anomalyMap.get(Number(b.block_id)) || null;
+    const cost = estimateTxCost(b, ethEur);
+    const integ = integritySummary(lastAudit, anomalyEntry);
+
     const details = document.createElement('details');
     details.className = 'detail';
+    if (idx === 0) details.setAttribute('open', '');
     const summary = document.createElement('summary');
     summary.textContent = 'Dettaglio blocco ' + padBlock(b.block_id);
     details.append(summary);
 
-    const meta = document.createElement('p');
-    meta.textContent =
-      'Fonte ' +
-      (b.source_id || '—') +
-      ' · invio ' +
-      (b.submission_id || '—') +
-      ' · ' +
-      String(b.event_count ?? 0) +
-      ' log · stato confermato';
-    details.append(meta);
+    const box = document.createElement('div');
+    box.className = 'report-detail-box';
+
+    // Column 1: Anchor & cryptographic hashes
+    const col1 = document.createElement('div');
+    const title = document.createElement('div');
+    title.className = 'report-detail-title';
+    title.textContent = 'REPORT DETTAGLIATO — BLOCCO ' + padBlock(b.block_id);
+    col1.append(title);
+
+    const anchorLabel =
+      b.anchor_status === 'confirmed'
+        ? (cost.isSepolia ? 'Confermato su Ethereum Sepolia' : 'Confermato su gateway simulato')
+        : b.anchor_status === 'failed'
+          ? 'Fallito (' + String(b.attempts ?? 0) + ' tentativi)'
+          : b.anchor_status === 'pending'
+            ? 'In attesa di conferma'
+            : 'Assente nel database locale (rilevato da L3)';
+    col1.append(makeKvLine('Stato ancoraggio', anchorLabel));
 
     const txUrl = b.explorer_url || explorerTxUrl(b.tx_hash, b.chain_id || 11155111);
     if (b.tx_hash) {
-      const txLine = document.createElement('p');
-      txLine.append('Transazione: ');
+      const txWrap = document.createElement('span');
       const code = document.createElement('code');
       code.textContent = b.tx_hash;
-      txLine.append(code);
+      txWrap.append(code);
       if (txUrl) {
-        txLine.append(' · ', makeLink('Apri su Etherscan Sepolia', txUrl, true));
+        txWrap.append(' · ', makeLink('Apri su Etherscan Sepolia', txUrl, true));
       }
-      details.append(txLine);
+      col1.append(makeKvLine('Transaction Hash', txWrap));
     }
 
-    const filterLink = document.createElement('p');
-    filterLink.append(
+    if (b.merkle_root) {
+      const mrCode = document.createElement('code');
+      mrCode.textContent = b.merkle_root;
+      col1.append(makeKvLine('Merkle Root', mrCode));
+    }
+
+    if (b.block_hash) {
+      const bhCode = document.createElement('code');
+      bhCode.textContent = b.block_hash;
+      col1.append(makeKvLine('Block Hash', bhCode));
+    }
+
+    if (b.reason) {
+      col1.append(makeKvLine('Motivo', b.reason));
+    }
+
+    // Column 2: Timestamp, cost, data, integrity
+    const col2 = document.createElement('div');
+    col2.append(makeKvLine('Data e ora', formatDateTime(b.confirmed_at || b.closed_at)));
+    col2.append(makeKvLine('Costo transazione', cost.detailText));
+    col2.append(
+      makeKvLine(
+        'Dati',
+        String(b.event_count ?? '—') +
+          ' log · fonte ' +
+          (b.source_id || '—') +
+          (b.submission_id ? ' · invio ' + b.submission_id : '')
+      )
+    );
+
+    const integWrap = document.createElement('span');
+    integWrap.append(makePill(integ.text, integ.tone));
+    const reportRefId = (anomalyEntry && anomalyEntry.reportId) || (lastAudit && lastAudit.report_id);
+    if (reportRefId) {
+      integWrap.append(' · ', makeLink('Apri report', buildReportsHash({ reportId: reportRefId })));
+    }
+    col2.append(makeKvLine('Integrità', integWrap));
+
+    // Column 3: CTA back to Verifica + EUR chip
+    const col3 = document.createElement('div');
+    col3.className = 'detail-cta';
+    const verifyBtn = document.createElement('button');
+    verifyBtn.type = 'button';
+    verifyBtn.className = 'primary';
+    verifyBtn.textContent = 'Verifica blocco →';
+    verifyBtn.onclick = () => navigateToVerify(ctx, b.block_id);
+    col3.append(verifyBtn);
+
+    const helper = document.createElement('small');
+    helper.textContent = 'Vai alla sezione "Verifica" per questo blocco';
+    col3.append(helper);
+
+    const costChip = document.createElement('span');
+    costChip.className = 'cost-chip';
+    costChip.textContent = cost.chipText;
+    col3.append(costChip);
+
+    const filterP = document.createElement('small');
+    filterP.append(
       makeLink(
         'Filtra storico report per blocco ' + padBlock(b.block_id),
         buildReportsHash({ blockId: b.block_id })
       )
     );
-    details.append(filterLink);
+    col3.append(filterP);
+
+    box.append(col1, col2, col3);
+    details.append(box);
     section.append(details);
   }
 }
@@ -261,16 +530,21 @@ function renderReportHistory(section, items, total, { blockId, offset, limit }) 
   } else {
     for (const r of items) {
       const p = document.createElement('p');
+      p.style.marginTop = '8px';
       const scopeLabel = r.scope === 'full' ? 'Audit completo' : 'Audit locale';
       const modeLabel = r.mode === 'diagnostic' ? ' (diagnostico)' : '';
       p.append(
         makeLink(
-          (r.checked_at || '—') + ' · ' + scopeLabel + modeLabel + ' · ' + r.report_id,
+          formatDateTime(r.checked_at) + ' · ' + scopeLabel + modeLabel + ' · ' + r.report_id,
           buildReportsHash({ reportId: r.report_id, blockId, offset })
         )
       );
-      if (r.levels && r.levels.L3) {
-        p.append(' ', makePill('L3: ' + (LEVEL_LABELS[r.levels.L3] || r.levels.L3), LEVEL_PILL_CLASS[r.levels.L3] || 'gray'));
+      if (r.levels) {
+        for (const lvl of ['L1', 'L2', 'L3']) {
+          if (r.levels[lvl]) {
+            p.append(' ', makePill(lvl + ': ' + (LEVEL_LABELS[r.levels[lvl]] || r.levels[lvl]), LEVEL_PILL_CLASS[r.levels[lvl]] || 'gray'));
+          }
+        }
       }
       list.append(p);
     }
@@ -349,7 +623,7 @@ function renderReportDetail(container, report, errorMessage = null) {
     ' · modalità ' +
     (report.mode === 'diagnostic' ? 'diagnostica' : 'ordinaria') +
     ' · eseguito ' +
-    (report.checked_at || '—');
+    formatDateTime(report.checked_at);
   card.append(meta);
 
   const levels = report.levels || {};
@@ -410,6 +684,7 @@ function renderReportDetail(container, report, errorMessage = null) {
   const findings = Array.isArray(report.findings) ? report.findings : [];
   if (findings.length) {
     const fTitle = document.createElement('h3');
+    fTitle.style.marginTop = '14px';
     fTitle.textContent = 'Anomalie e motivi rilevati';
     card.append(fTitle);
     for (const f of findings) {
@@ -430,15 +705,102 @@ function renderReportDetail(container, report, errorMessage = null) {
   container.append(card);
 }
 
+function buildCategories(allBlocks, allReports) {
+  const anomalyMap = collectBlockAnomalies(allReports);
+  const confirmed = [];
+  const unconfirmed = [];
+  const anomalies = [];
+  const seenBlockIds = new Set();
+
+  for (const b of allBlocks) {
+    const bid = Number(b.block_id);
+    seenBlockIds.add(bid);
+    if (b.anchor_status === 'confirmed') confirmed.push(b);
+    else unconfirmed.push(b);
+
+    const lastAudit =
+      b.last_audit !== undefined
+        ? b.last_audit
+        : allReports.find(r => reportMatchesBlock(r, bid)) || null;
+    if (hasAuditAnomaly(lastAudit, anomalyMap.get(bid))) {
+      anomalies.push(b);
+    }
+  }
+
+  // Include blocks reported as missing from local DB (QAS-3B)
+  for (const [bid, entry] of anomalyMap.entries()) {
+    if (!seenBlockIds.has(bid)) {
+      anomalies.push({
+        block_id: bid,
+        source_id: 'archivio locale',
+        submission_id: 'Blocco assente',
+        event_count: null,
+        anchor_status: 'missing',
+        confirmed_at: null,
+        tx_hash: null,
+        last_audit: {
+          report_id: entry.reportId,
+          checked_at: entry.checkedAt,
+          levels: entry.levels,
+        },
+      });
+    }
+  }
+
+  anomalies.sort((a, b) => Number(a.block_id) - Number(b.block_id));
+  return { confirmed, unconfirmed, anomalies, anomalyMap };
+}
+
+function renderTabsAndBlocks(tabsWrap, blocksCard, allBlocks, allReports, ctx, ethEur = null) {
+  const cats = buildCategories(allBlocks, allReports);
+  let activeTab = 'confirmed';
+
+  function draw() {
+    tabsWrap.textContent = '';
+    const defs = [
+      { id: 'confirmed', label: 'Blocchi ancorati', count: cats.confirmed.length, badgeCls: '' },
+      { id: 'unconfirmed', label: 'Blocchi non ancorati', count: cats.unconfirmed.length, badgeCls: cats.unconfirmed.length ? 'warn' : '' },
+      { id: 'anomalies', label: 'Anomalie', count: cats.anomalies.length, badgeCls: cats.anomalies.length ? 'bad' : '' },
+    ];
+    for (const tab of defs) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'report-tab' + (activeTab === tab.id ? ' active' : '');
+      btn.append(tab.label + ' ');
+      const badge = document.createElement('span');
+      badge.className = 'tab-badge' + (tab.badgeCls ? ' ' + tab.badgeCls : '');
+      badge.textContent = String(tab.count);
+      btn.append(badge);
+      btn.onclick = () => {
+        activeTab = tab.id;
+        draw();
+      };
+      tabsWrap.append(btn);
+    }
+
+    const activeList =
+      activeTab === 'unconfirmed'
+        ? cats.unconfirmed
+        : activeTab === 'anomalies'
+          ? cats.anomalies
+          : cats.confirmed;
+    renderBlocksCard(blocksCard, activeList, allReports, cats.anomalyMap, activeTab, ctx, ethEur);
+  }
+
+  draw();
+}
+
 export function reports(view, ctx, query = new URLSearchParams()) {
   view.textContent = '';
+  const tabsWrap = document.createElement('div');
+  tabsWrap.className = 'report-tabs';
+  const detailWrap = document.createElement('div');
+  detailWrap.id = 'detail';
   const blocksCard = document.createElement('section');
   blocksCard.className = 'card';
   const historyCard = document.createElement('section');
   historyCard.className = 'card';
-  const detailWrap = document.createElement('div');
-  detailWrap.id = 'detail';
-  view.append(blocksCard, historyCard, detailWrap);
+  view.append(tabsWrap, detailWrap, blocksCard, historyCard);
 
   const reportId = query.get('report_id');
   const rawBlock = query.get('block_id');
@@ -449,11 +811,13 @@ export function reports(view, ctx, query = new URLSearchParams()) {
 
   if (!isApiMode(ctx)) {
     const all = typeof ctx.all === 'function' ? ctx.all() : [];
-    const confirmed = ctx.fixture && ctx.fixture.confirmed ? [ctx.fixture.confirmed] : [];
+    const demoBlocks = [];
+    if (ctx.fixture && ctx.fixture.confirmed) demoBlocks.push(ctx.fixture.confirmed);
+    if (ctx.fixture && ctx.fixture.failed) demoBlocks.push(ctx.fixture.failed);
     const filtered = blockId ? all.filter(r => reportMatchesBlock(r, blockId)) : all;
     const pageItems = filtered.slice(offset, offset + limit);
 
-    renderConfirmedBlocks(blocksCard, confirmed, all, ctx);
+    renderTabsAndBlocks(tabsWrap, blocksCard, demoBlocks, all, ctx);
     renderReportHistory(historyCard, pageItems, filtered.length, { blockId, offset, limit });
     if (reportId) {
       const found = all.find(x => x.report_id === reportId) || null;
@@ -471,9 +835,8 @@ export function reports(view, ctx, query = new URLSearchParams()) {
   blocksCard.append(loading);
 
   const blocksParams = new URLSearchParams({
-    anchor_status: 'confirmed',
     offset: '0',
-    limit: String(limit),
+    limit: String(BLOCKS_FETCH_LIMIT),
   });
   const reportsParams = new URLSearchParams({
     offset: String(offset),
@@ -491,9 +854,12 @@ export function reports(view, ctx, query = new URLSearchParams()) {
       const reportItems = Array.isArray(reportsRes.items) ? reportsRes.items : [];
       const reportTotal = Number(reportsRes.total ?? reportItems.length);
 
-      renderConfirmedBlocks(blocksCard, blockItems, reportItems, ctx);
+      const ethEur = blocksRes && typeof blocksRes.eth_eur === 'object' ? blocksRes.eth_eur : null;
+
+      renderTabsAndBlocks(tabsWrap, blocksCard, blockItems, reportItems, ctx, ethEur);
       renderReportHistory(historyCard, reportItems, reportTotal, { blockId, offset, limit });
     } catch (err) {
+      tabsWrap.textContent = '';
       blocksCard.textContent = '';
       historyCard.textContent = '';
       const alert = document.createElement('p');

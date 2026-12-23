@@ -38,7 +38,7 @@ async function render() {
     const [route, query = ''] = location.hash.slice(1).split('?');
     const page = Object.hasOwn(titles, route) ? route : 'dashboard';
     if (route !== page) history.replaceState(null, '', '#dashboard');
-    root.innerHTML = '<div class="shell"><aside class="side"><strong class="brand">TrustLog</strong><nav></nav><button id="leave">Esci</button></aside><section class="main"><div class="headline"><h1></h1></div><p role="alert"></p><div id="view"></div></section></div>';
+    root.innerHTML = '<div class="shell"><aside class="side"><strong class="brand">TrustLog</strong><nav></nav><button id="leave">Esci</button></aside><section class="main"><div class="headline"><h1></h1><div id="head-status"></div></div><p role="alert"></p><div id="view"></div></section></div>';
     root.querySelector('.shell').classList.add(page);
     root.querySelector('.main').classList.add(page);
     root.querySelector('h1').textContent = titles[page];

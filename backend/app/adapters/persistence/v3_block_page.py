@@ -22,8 +22,12 @@ def block_page(pool, *, anchor_status, source_id, first, last, offset, limit):
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(sql.SQL("""
                 SELECT b.block_id, b.source_id, b.submission_id, b.event_count,
+                       b.closed_at,
+                       '0x' || encode(b.merkle_root, 'hex') AS merkle_root,
+                       '0x' || encode(b.block_hash, 'hex') AS block_hash,
                        a.status AS anchor_status, a.confirmed_at, a.tx_hash,
-                       a.chain_id, a.contract_address
+                       a.chain_id, a.contract_address,
+                       a.attempts, a.last_error AS reason, a.next_attempt_at AS next_retry_at
             """) + relation + sql.SQL(" ORDER BY b.block_id LIMIT %s OFFSET %s"),
                 [*values, limit, offset])
             return cur.fetchall(), total
