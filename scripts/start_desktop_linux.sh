@@ -48,7 +48,7 @@ if [[ $IS_PODMAN -eq 1 ]]; then
 else
   "${c[@]}" up -d --wait db
 fi
-
+"${c[@]}" exec -T db sh -s < scripts/ensure_db_password.sh
 "${c[@]}" exec -T db psql -X -v ON_ERROR_STOP=1 -U trustlog -d trustlog -f /bootstrap/migrate.sql
 "${c[@]}" up -d backend
 
@@ -62,5 +62,10 @@ done
 printf '%s\n' "${TRUSTLOG_DEMO_ADMIN_PASS:-DemoAdmin2026!}" | "${c[@]}" exec -T backend python -m app.infrastructure.create_admin --login "${TRUSTLOG_DEMO_ADMIN_USER:-demo-admin}" --password-stdin --if-missing
 "${c[@]}" exec -T backend python -m app.infrastructure.seed_demo "$mode"
 url="http://127.0.0.1:$TRUSTLOG_HTTP_PORT/console/"
-echo "$url"
-if [[ -z "${TRUSTLOG_NO_BROWSER:-}" ]] && command -v xdg-open >/dev/null; then xdg-open "$url"; fi
+echo ""
+echo "TrustLog pronto: $url"
+
+if [[ -z "${TRUSTLOG_NO_BROWSER:-}" ]] && command -v xdg-open >/dev/null; then
+    nohup xdg-open "$url" >/dev/null 2>&1 </dev/null &
+    sleep 2
+fi

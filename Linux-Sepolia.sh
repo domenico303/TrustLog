@@ -6,3 +6,7 @@ if ! bash scripts/start_desktop_linux.sh sepolia; then
     if [[ -t 0 ]]; then read -rp "Premi Invio per chiudere"; fi
     exit 1
 fi
+
+if [[ -t 0 ]]; then
+    read -rp "TrustLog attivo. Premi Invio per chiudere questa finestra (i container restano attivi)..."
+fi

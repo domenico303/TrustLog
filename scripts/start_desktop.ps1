@@ -41,6 +41,11 @@ try {
     Invoke-Compose build prepare
     Invoke-Compose run --rm --no-deps -T prepare
     Invoke-Compose up -d --wait db
+    $repairPath = Join-Path $PSScriptRoot 'ensure_db_password.sh'
+$repairScript = [System.IO.File]::ReadAllText($repairPath).Replace("`r`n", "`n")
+$encoded = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($repairScript))
+
+Invoke-Compose exec -T db sh -c "printf %s $encoded | base64 -d | sh"
     Invoke-Compose exec -T db psql -X -v ON_ERROR_STOP=1 -U trustlog -d trustlog -f /bootstrap/migrate.sql
     Invoke-Compose up -d backend
     $AdminPass | docker compose @composeFiles exec -T backend python -m app.infrastructure.create_admin --login $AdminUser --password-stdin --if-missing
