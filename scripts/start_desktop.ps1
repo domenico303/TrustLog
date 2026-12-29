@@ -39,11 +39,18 @@ try {
         throw 'Prepara la chiave del writer Sepolia in secrets/sepolia_private_key.txt (vedi README).'
     }
     Invoke-Compose build prepare
+
+    if (-not $Sepolia) {
+    Write-Host "Ripristino ambiente simulato: eliminazione dei volumi precedenti..." -ForegroundColor Yellow
+    Invoke-Compose down -v
+    }
+
     Invoke-Compose run --rm --no-deps -T prepare
     Invoke-Compose up -d --wait db
+
     $repairPath = Join-Path $PSScriptRoot 'ensure_db_password.sh'
-$repairScript = [System.IO.File]::ReadAllText($repairPath).Replace("`r`n", "`n")
-$encoded = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($repairScript))
+    $repairScript = [System.IO.File]::ReadAllText($repairPath).Replace("`r`n", "`n")
+    $encoded = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($repairScript))
 
 Invoke-Compose exec -T db sh -c "printf %s $encoded | base64 -d | sh"
     Invoke-Compose exec -T db psql -X -v ON_ERROR_STOP=1 -U trustlog -d trustlog -f /bootstrap/migrate.sql

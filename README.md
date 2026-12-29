@@ -104,4 +104,4 @@ To anchor and verify against real Ethereum Sepolia (`compose.sepolia.yaml`), pla
 
 In Docker Desktop ferma il progetto trustlog-windows-simulated o trustlog-windows-sepolia.
 Su Linux i nomi corrispondenti sono trustlog-linux-simulated e trustlog-linux-sepolia.
-Conserva i volumi per riusare i dati e i riferimenti al successivo avvio.
+In modalità Sepolia i volumi vengono conservati per riutilizzare i dati al successivo avvio. In modalità simulata, invece, ogni avvio ricrea un ambiente pulito, eliminando i log, i blocchi e gli ancoraggi simulati precedenti.
