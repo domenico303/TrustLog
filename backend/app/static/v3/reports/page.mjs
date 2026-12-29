@@ -243,9 +243,7 @@ function collectBlockAnomalies(allReports) {
 }
 
 function hasAuditAnomaly(lastAudit, anomalyEntry) {
-  if (anomalyEntry) return true;
-  if (!lastAudit || !lastAudit.levels) return false;
-  return Object.values(lastAudit.levels).includes('anomalous');
+  return Boolean(anomalyEntry);
 }
 
 function integritySummary(lastAudit, anomalyEntry) {
@@ -258,7 +256,6 @@ function integritySummary(lastAudit, anomalyEntry) {
     return { text: 'Mai verificato', tone: 'gray' };
   }
   const vals = Object.values(lastAudit.levels);
-  if (vals.includes('anomalous')) return { text: 'Anomalia rilevata', tone: 'bad' };
   if (vals.includes('inconclusive')) return { text: 'Verifica inconclusiva', tone: 'wait' };
   if (vals.includes('passed')) return { text: 'Verificata con successo', tone: '' };
   return { text: 'Mai verificato', tone: 'gray' };
