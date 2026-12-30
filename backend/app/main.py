@@ -25,6 +25,9 @@ from fastapi.responses import RedirectResponse
 
 from app.adapters.api import acquisition, v2_acquisition, v2_admin
 from app.adapters.api import v3_dashboard, v3_reports, v3_verify
+from app.adapters.exchange_rates import CachedEthEurRateProvider
+from app.application.use_cases.manage_system import ManageSystemUseCase
+from app.application.use_cases.v3_reports import ReportConsultationService
 from app.infrastructure.bootstrap import Container, build_container
 
 DEVELOPMENT = "development"
@@ -55,19 +58,31 @@ def create_app(
         app.state.v2 = container.v2
         if container.v3_audit is not None:
             app.state.v3_audit = container.v3_audit
+        reader = getattr(app.state, "dashboard_summary", None)
+        queue = None
+        queries = None
         if container.pool is not None and container.v3_audit is not None:
             from app.adapters.persistence.v3_block_page import block_page
             from app.adapters.persistence.v3_dashboard_store import dashboard_summary
             from app.adapters.persistence.v2_anchors import PostgresAnchorStore
-            app.state.request_recovery = PostgresAnchorStore(container.pool).request_recovery
-            app.state.dashboard_summary = partial(dashboard_summary, container.pool)
-            app.state.v3_reports = v3_reports.V3ReportsContext(
-                v3_reports.ReportConsultationService(
-                    container.v3_audit.reports,
-                    partial(block_page, container.pool),
-                    rate_provider=v3_reports.CachedEthEurRateProvider(),
-                )
+            if container.v2 is not None and container.v2.worker is not None:
+                queue = PostgresAnchorStore(container.pool).request_recovery
+            reader = partial(dashboard_summary, container.pool)
+            queries = ReportConsultationService(
+                container.v3_audit.reports,
+                partial(block_page, container.pool),
+                rate_provider=CachedEthEurRateProvider(),
             )
+        app.state.management = (
+            ManageSystemUseCase(
+                reader, queue, container.v2.audit,
+                events=container.v3_audit.events if container.v3_audit else None,
+                reports=queries,
+            )
+            if reader is not None and container.v2 is not None else None
+        )
+        if queries is not None and app.state.management is not None:
+            app.state.v3_reports = v3_reports.V3ReportsContext(app.state.management)
         loop = container.v2.worker_loop if container.v2 else None
         if loop is not None:
             loop.start()
@@ -105,13 +120,13 @@ def create_app(
     app.include_router(v2_admin.router)
 
     if register_v3:
-        def summary():
-            reader = getattr(app.state, "dashboard_summary", None)
-            if reader is None:
+        def management():
+            service = app.state.management
+            if service is None:
                 raise HTTPException(503, "Dashboard unavailable")
-            return reader()
+            return service
 
-        app.include_router(v3_dashboard.build_dashboard_router(summary))
+        app.include_router(v3_dashboard.build_dashboard_router(management))
         app.include_router(v3_verify.router)
         app.include_router(v3_reports.router)
 

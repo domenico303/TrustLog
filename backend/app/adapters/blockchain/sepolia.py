@@ -24,9 +24,9 @@ from app.application.ports.blockchain_gateway import (
     RecoverableBlockchainGatewayPort,
     TransientBlockchainError,
 )
+from app.domain.networks import SEPOLIA_CHAIN_ID
 from app.domain.v2 import PreparedTx
 
-SEPOLIA_CHAIN_ID = 11155111
 DEFAULT_REQUIRED_CONFIRMATIONS = 2
 DEFAULT_GAS_LIMIT = 120_000
 DEFAULT_RPC_TIMEOUT_SECONDS = 20

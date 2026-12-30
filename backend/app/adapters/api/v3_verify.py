@@ -23,6 +23,7 @@ from fastapi.responses import JSONResponse
 
 from app.adapters.api.v2_admin import CSRF_HEADER, SESSION_COOKIE, csrf_for
 from app.adapters.api.v2_context import get_v2
+from app.application.ports.inbound import ManageSystemPort
 from app.application.ports.v3 import CycleBusy
 from app.application.use_cases.v3_audit import (
     MAX_BLOCK_ID,
@@ -96,7 +97,10 @@ def list_events(request: Request):
     q = request.query_params
     try:
         block = q.get("block_id")
-        result = v3.events.execute(
+        # Standalone audit previews install only the audit components.
+        management: ManageSystemPort | None = getattr(request.app.state, "management", None)
+        query = management.list_events if management is not None else v3.events.execute
+        result = query(
             admin,
             source_id=_text(q.get("source_id"), "source_id"),
             submission_id=_text(q.get("submission_id"), "submission_id"),
@@ -106,7 +110,7 @@ def list_events(request: Request):
         )
     except AuditUnauthorized:
         return _json({"error": "unauthorized"}, 401)
-    except AuditForbidden:
+    except (AuditForbidden, PermissionError):
         return _json({"error": "forbidden"}, 403)
     except AuditRequestInvalid as exc:
         return _invalid(exc.code, exc.detail)
