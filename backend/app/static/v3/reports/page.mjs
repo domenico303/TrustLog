@@ -199,6 +199,21 @@ function isApiMode(ctx) {
   return Boolean(ctx && (ctx.mode === 'api' || ctx.api || ctx.useApi === true || typeof ctx.fetch === 'function'));
 }
 
+function primaryButton(label, action) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'primary';
+  button.textContent = label;
+  button.onclick = action;
+  return button;
+}
+
+function openReports(ctx, params) {
+  const target = buildReportsHash(params).slice(1);
+  if (typeof ctx.nav === 'function') ctx.nav(target);
+  else location.hash = target;
+}
+
 function navigateToVerify(ctx, blockId) {
   const target = 'verify?block_id=' + encodeURIComponent(String(blockId));
   if (typeof ctx.nav === 'function') ctx.nav(target);
@@ -464,38 +479,24 @@ function renderBlocksCard(section, blocks, allReports, anomalyMap, activeTab, ct
     const integWrap = document.createElement('span');
     integWrap.append(makePill(integ.text, integ.tone));
     const reportRefId = (anomalyEntry && anomalyEntry.reportId) || (lastAudit && lastAudit.report_id);
-    if (reportRefId) {
-      integWrap.append(' · ', makeLink('Apri report', buildReportsHash({ reportId: reportRefId })));
-    }
     col2.append(makeKvLine('Integrità', integWrap));
-
-    // Column 3: CTA back to Verifica + EUR chip
-    const col3 = document.createElement('div');
-    col3.className = 'detail-cta';
-    const verifyBtn = document.createElement('button');
-    verifyBtn.type = 'button';
-    verifyBtn.className = 'primary';
-    verifyBtn.textContent = 'Verifica blocco →';
-    verifyBtn.onclick = () => navigateToVerify(ctx, b.block_id);
-    col3.append(verifyBtn);
-
-    const helper = document.createElement('small');
-    helper.textContent = 'Vai alla sezione "Verifica" per questo blocco';
-    col3.append(helper);
-
     const costChip = document.createElement('span');
     costChip.className = 'cost-chip';
     costChip.textContent = cost.chipText;
-    col3.append(costChip);
+    col2.append(costChip);
 
-    const filterP = document.createElement('small');
-    filterP.append(
-      makeLink(
-        'Filtra storico report per blocco ' + padBlock(b.block_id),
-        buildReportsHash({ blockId: b.block_id })
-      )
-    );
-    col3.append(filterP);
+    const col3 = document.createElement('div');
+    col3.className = 'detail-cta';
+    const verify = primaryButton('Verifica blocco', () => navigateToVerify(ctx, b.block_id));
+    const detail = primaryButton('Visualizza report', () =>
+      openReports(ctx, { reportId: reportRefId }));
+    if (!reportRefId) {
+      detail.disabled = true;
+      detail.title = 'Nessun report disponibile per questo blocco';
+    }
+    const history = primaryButton('Visualizza storico report', () =>
+      openReports(ctx, { blockId: b.block_id }));
+    col3.append(verify, detail, history);
 
     box.append(col1, col2, col3);
     details.append(box);
@@ -512,9 +513,6 @@ function renderReportHistory(section, items, total, { blockId, offset, limit }) 
     ? 'Storico verifiche · blocco ' + padBlock(blockId)
     : 'Storico verifiche';
   top.append(heading);
-  if (blockId) {
-    top.append(makeLink('Mostra tutti i blocchi', buildReportsHash()));
-  }
   section.append(top);
 
   const list = document.createElement('div');
@@ -522,7 +520,7 @@ function renderReportHistory(section, items, total, { blockId, offset, limit }) 
   if (!items.length) {
     const empty = document.createElement('p');
     empty.className = 'muted';
-    empty.textContent = 'Nessun audit eseguito.';
+    empty.textContent = blockId ? 'Nessuna verifica per questo blocco.' : 'Nessun audit eseguito.';
     list.append(empty);
   } else {
     for (const r of items) {
@@ -595,7 +593,7 @@ function renderReportDetail(container, report, errorMessage = null) {
   const head = document.createElement('div');
   head.className = 'row';
   const h2 = document.createElement('h2');
-  h2.textContent = 'Dettaglio report · ' + report.report_id;
+  h2.textContent = 'Report · ' + report.report_id;
   head.append(
     h2,
     makePill(
@@ -789,16 +787,6 @@ function renderTabsAndBlocks(tabsWrap, blocksCard, allBlocks, allReports, ctx, e
 
 export function reports(view, ctx, query = new URLSearchParams()) {
   view.textContent = '';
-  const tabsWrap = document.createElement('div');
-  tabsWrap.className = 'report-tabs';
-  const detailWrap = document.createElement('div');
-  detailWrap.id = 'detail';
-  const blocksCard = document.createElement('section');
-  blocksCard.className = 'card';
-  const historyCard = document.createElement('section');
-  historyCard.className = 'card';
-  view.append(tabsWrap, detailWrap, blocksCard, historyCard);
-
   const reportId = query.get('report_id');
   const rawBlock = query.get('block_id');
   const blockId = rawBlock && /^\d+$/.test(rawBlock) && Number(rawBlock) >= 1 ? Number(rawBlock) : null;
@@ -806,81 +794,77 @@ export function reports(view, ctx, query = new URLSearchParams()) {
   const offset = rawOffset && /^\d+$/.test(rawOffset) ? Number(rawOffset) : 0;
   const limit = DEFAULT_PAGE_SIZE;
 
-  if (!isApiMode(ctx)) {
-    const all = typeof ctx.all === 'function' ? ctx.all() : [];
-    const demoBlocks = [];
-    if (ctx.fixture && ctx.fixture.confirmed) demoBlocks.push(ctx.fixture.confirmed);
-    if (ctx.fixture && ctx.fixture.failed) demoBlocks.push(ctx.fixture.failed);
-    const filtered = blockId ? all.filter(r => reportMatchesBlock(r, blockId)) : all;
-    const pageItems = filtered.slice(offset, offset + limit);
+  const title = reportId ? 'Dettagli report' : blockId ? 'Storico report' : 'Report';
+  const heading = view.closest?.('.main')?.querySelector('.headline h1');
+  if (heading) heading.textContent = title;
+  const api = isApiMode(ctx);
+  const all = !api && typeof ctx.all === 'function' ? ctx.all() : [];
+  const base = (ctx.apiBase || '').replace(/\/$/, '') + '/api/v3/admin/';
+  const get = path => fetchJson(ctx.fetch || globalThis.fetch.bind(globalThis), base + path, ctx);
+  const params = new URLSearchParams({ offset: String(offset), limit: String(limit) });
 
-    renderTabsAndBlocks(tabsWrap, blocksCard, demoBlocks, all, ctx);
-    renderReportHistory(historyCard, pageItems, filtered.length, { blockId, offset, limit });
+  // A detail link may carry the history filter and page for the return link.
+  if (reportId || blockId) {
+    const panel = document.createElement('div');
+    panel.setAttribute('aria-live', 'polite');
+    const back = primaryButton('Torna indietro', () =>
+      openReports(ctx, reportId ? { blockId, offset } : {}));
+    back.className += ' action';
+    view.append(panel, back);
     if (reportId) {
-      const found = all.find(x => x.report_id === reportId) || null;
-      renderReportDetail(detailWrap, found, found ? null : 'Rapporto non trovato.');
+      panel.id = 'detail';
+      const show = doc => renderReportDetail(panel, doc, doc ? null : 'Rapporto non trovato.');
+      if (!api) return show(all.find(r => r.report_id === reportId));
+      panel.textContent = 'Caricamento report…';
+      return get('reports/' + encodeURIComponent(reportId)).then(show).catch(err =>
+        renderReportDetail(panel, null, err.message || 'Errore nel caricamento del rapporto.'));
     }
+
+    panel.className = 'card';
+    const show = (items, total) => renderReportHistory(panel, items, total, { blockId, offset, limit });
+    if (!api) {
+      const filtered = all.filter(r => reportMatchesBlock(r, blockId));
+      return show(filtered.slice(offset, offset + limit), filtered.length);
+    }
+    params.set('block_id', String(blockId));
+    panel.textContent = 'Caricamento storico…';
+    return get('reports?' + params).then(data => {
+      const items = Array.isArray(data.items) ? data.items : [];
+      show(items, Number(data.total ?? items.length));
+    }).catch(err => {
+      panel.setAttribute('role', 'alert');
+      panel.textContent = err.message || 'Errore nel caricamento dello storico.';
+    });
+  }
+
+  const tabsWrap = document.createElement('div');
+  tabsWrap.className = 'report-tabs';
+  const blocksCard = document.createElement('section');
+  blocksCard.className = 'card';
+  const historyCard = document.createElement('section');
+  historyCard.className = 'card';
+  view.append(tabsWrap, blocksCard, historyCard);
+
+  if (!api) {
+    const blocks = [ctx.fixture?.confirmed, ctx.fixture?.failed].filter(Boolean);
+    renderTabsAndBlocks(tabsWrap, blocksCard, blocks, all, ctx);
+    renderReportHistory(historyCard, all.slice(offset, offset + limit), all.length, { blockId, offset, limit });
     return;
   }
 
-  const fetcher = ctx.fetch || globalThis.fetch.bind(globalThis);
-  const apiBase = (ctx.apiBase || '').replace(/\/$/, '');
-
-  const loading = document.createElement('p');
-  loading.className = 'muted';
-  loading.textContent = 'Caricamento archivio report…';
-  blocksCard.append(loading);
-
-  const blocksParams = new URLSearchParams({
-    offset: '0',
-    limit: String(BLOCKS_FETCH_LIMIT),
+  blocksCard.textContent = 'Caricamento archivio report…';
+  return Promise.all([
+    get('blocks?offset=0&limit=' + BLOCKS_FETCH_LIMIT),
+    get('reports?' + params),
+  ]).then(([blocks, history]) => {
+    const items = Array.isArray(history.items) ? history.items : [];
+    renderTabsAndBlocks(tabsWrap, blocksCard, Array.isArray(blocks.items) ? blocks.items : [],
+      items, ctx, blocks.eth_eur);
+    renderReportHistory(historyCard, items, Number(history.total ?? items.length), { blockId, offset, limit });
+  }).catch(err => {
+    tabsWrap.textContent = '';
+    historyCard.textContent = '';
+    blocksCard.setAttribute('role', 'alert');
+    blocksCard.textContent = err.message || 'Errore durante il caricamento dei report.';
   });
-  const reportsParams = new URLSearchParams({
-    offset: String(offset),
-    limit: String(limit),
-  });
-  if (blockId) reportsParams.set('block_id', String(blockId));
-
-  return (async () => {
-    try {
-      const [blocksRes, reportsRes] = await Promise.all([
-        fetchJson(fetcher, apiBase + '/api/v3/admin/blocks?' + blocksParams.toString(), ctx),
-        fetchJson(fetcher, apiBase + '/api/v3/admin/reports?' + reportsParams.toString(), ctx),
-      ]);
-      const blockItems = Array.isArray(blocksRes.items) ? blocksRes.items : [];
-      const reportItems = Array.isArray(reportsRes.items) ? reportsRes.items : [];
-      const reportTotal = Number(reportsRes.total ?? reportItems.length);
-
-      const ethEur = blocksRes && typeof blocksRes.eth_eur === 'object' ? blocksRes.eth_eur : null;
-
-      renderTabsAndBlocks(tabsWrap, blocksCard, blockItems, reportItems, ctx, ethEur);
-      renderReportHistory(historyCard, reportItems, reportTotal, { blockId, offset, limit });
-    } catch (err) {
-      tabsWrap.textContent = '';
-      blocksCard.textContent = '';
-      historyCard.textContent = '';
-      const alert = document.createElement('p');
-      alert.setAttribute('role', 'alert');
-      alert.textContent = err.message || 'Errore durante il caricamento dei report.';
-      blocksCard.append(alert);
-      return;
-    }
-
-    if (reportId) {
-      try {
-        const doc = await fetchJson(
-          fetcher,
-          apiBase + '/api/v3/admin/reports/' + encodeURIComponent(reportId),
-          ctx
-        );
-        renderReportDetail(detailWrap, doc, null);
-      } catch (err) {
-        renderReportDetail(
-          detailWrap,
-          null,
-          err.status === 404 ? 'Rapporto non trovato.' : err.message || 'Errore nel caricamento del rapporto.'
-        );
-      }
-    }
-  })();
 }

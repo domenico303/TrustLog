@@ -110,12 +110,16 @@ test('reports API mode: confirmed unaudited block, partial report, unknown repor
     new URLSearchParams('report_id=rep-partial-1')
   );
 
+  assert.deepEqual(calls, ['/api/v3/admin/reports/rep-partial-1']);
+  assert.doesNotMatch(view.textContent, /Storico verifiche|Mai verificato|Apri su Etherscan Sepolia/);
+  const overview = new FakeElement('div');
+  await reports(overview, { mode: 'api', fetch: fakeFetch });
   const text = view.textContent;
-  assert.match(text, /Mai verificato/);
+  assert.match(overview.textContent, /Mai verificato/);
   assert.match(text, /rep-partial-1/);
   assert.match(text, /Inconclusivo/);
   assert.match(text, /Nodo Sepolia irraggiungibile/);
-  assert.match(text, /Apri su Etherscan Sepolia/);
+  assert.match(overview.textContent, /Apri su Etherscan Sepolia/);
   assert.equal(calls.length, 3);
   assert.ok(calls.every(u => u.startsWith('/api/v3/admin/')));
 
@@ -159,4 +163,68 @@ test('reports API mode: empty archive and 401 redirect callback without fixture 
   );
   assert.equal(unauthorizedCalled, true);
   assert.match(unauthView.textContent, /Sessione scaduta/);
+});
+
+test('block history requests only the filtered page and preserves it when returning', async () => {
+  const calls = [];
+  const doc = { report_id: 'chosen', selection: [{ block_id: 1 }] };
+  let destination;
+  const ctx = { mode: 'api', nav(path) { destination = path; }, async fetch(url) {
+    calls.push(url);
+    return { ok: true, json: async () => url.includes('?') ? { items: [doc], total: 60 } : doc };
+  }};
+  const view = new FakeElement('div');
+  await reports(view, ctx, new URLSearchParams('block_id=1&offset=20'));
+  assert.equal(calls.length, 1);
+  assert.match(calls[0], /^\/api\/v3\/admin\/reports\?.*offset=20.*block_id=1/);
+  assert.match(view.textContent, /Storico verifiche · blocco #001/);
+  assert.doesNotMatch(view.textContent, /Dettaglio report|Blocchi ancorati/);
+  const link = view.findAll(el => el.href.includes('report_id=chosen'))[0];
+  await reports(view, ctx, new URLSearchParams(link.href.split('?')[1]));
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1], '/api/v3/admin/reports/chosen');
+  assert.match(view.textContent, /Report · chosen/);
+  const back = view.children.at(-1);
+  assert.equal(back.textContent, 'Torna indietro');
+  back.onclick();
+  assert.equal(destination, 'reports?block_id=1&offset=20');
+  assert.doesNotMatch(view.textContent, /Storico verifiche|Successiva/);
+});
+
+test('demo history excludes unrelated reports and handles empty blocks', () => {
+  const view = new FakeElement('div');
+  const ctx = { all: () => [1, 2].map(id => ({
+    report_id: 'report-' + id, selection: [{ block_id: id }]
+  })) };
+  reports(view, ctx, new URLSearchParams('block_id=1'));
+  assert.match(view.textContent, /report-1/);
+  assert.doesNotMatch(view.textContent, /report-2|Dettaglio report/);
+  reports(view, ctx, new URLSearchParams('block_id=3'));
+  assert.match(view.textContent, /Nessuna verifica per questo blocco/);
+});
+
+test('primary report actions, page headings and back navigation', () => {
+  const view = new FakeElement('div');
+  const heading = new FakeElement('h1');
+  view.closest = () => ({ querySelector: () => heading });
+  const doc = { report_id: 'chosen', selection: [{ block_id: 1 }] };
+  let path;
+  const ctx = { fixture: { confirmed: { block_id: 1, anchor_status: 'confirmed', last_audit: doc } },
+    all: () => [doc], nav(value) { path = value; } };
+  reports(view, ctx);
+  assert.equal(heading.textContent, 'Report');
+  const actions = view.findAll(el => el.className === 'detail-cta')[0].children;
+  assert.deepEqual(actions.map(el => el.textContent),
+    ['Verifica blocco', 'Visualizza report', 'Visualizza storico report']);
+  assert.ok(actions.every(el => el.className === 'primary'));
+  for (const [button, title] of [[actions[1], 'Dettagli report'], [actions[2], 'Storico report']]) {
+    button.onclick();
+    reports(view, ctx, new URLSearchParams(path.split('?')[1]));
+    assert.equal(heading.textContent, title);
+    const back = view.children.at(-1);
+    assert.equal(back.textContent, 'Torna indietro');
+    assert.match(back.className, /primary/);
+    back.onclick();
+    assert.equal(path, 'reports');
+  }
 });

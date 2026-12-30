@@ -433,6 +433,7 @@ legend{font-weight:650;padding:0;margin:.6rem 0}
   text-align:right;
   min-width:190px;
 }
+.detail-cta > button.primary{width:100%}
 .cost-chip{
   display:inline-flex;
   align-items:center;
