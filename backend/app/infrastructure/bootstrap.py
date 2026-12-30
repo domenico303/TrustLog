@@ -286,6 +286,7 @@ def build_evidence_service():
     from pathlib import Path
 
     from app.adapters.cryptography.v2 import KeyStoreAdapter
+    from app.domain.evidence import BlockEvidence
 
     def read_key(variable: str, filename: str) -> bytes:
         path = Path(os.environ.get(variable, f"/run/secrets/{filename}"))
@@ -299,11 +300,12 @@ def build_evidence_service():
             return bytes.fromhex(encoded.decode("ascii"))
         raise ValueError(f"{variable}: expected 32 raw bytes or 64 hex digits")
 
-    return KeyStoreAdapter(
+    keys = KeyStoreAdapter(
         aes_key=read_key("TRUSTLOG_AES_KEY_FILE", "aes_key"),
         signing_seed=read_key("TRUSTLOG_SIGNING_SEED_FILE", "signing_seed"),
         trusted_public_key=read_key("TRUSTLOG_TRUSTED_PUBLIC_KEY_FILE", "trusted_public_key"),
     )
+    return BlockEvidence(keys)
 
 
 def postgres_ports(settings: V2Settings, pool) -> V2Ports:
