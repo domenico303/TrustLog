@@ -46,8 +46,5 @@ Each submission creates 1 block and 2 fictitious company logs. In the **Verifica
 ## Optional: Live Ethereum Sepolia Setup
 
 Before running in Sepolia mode for the first time:
-1. Deploy a dedicated, empty `TrustLogAnchor` contract and prepare an authorized writer wallet funded with test ETH. (Do not share the same contract across two independent databases.)
-2. Create a `.env` file in the project root with:
-   ```env
-   TRUSTLOG_CONTRACT_ADDRESS=0xYourContractAddress
-   SEPOLIA_RPC_URL=https://your-sepolia-rpc-url
+Deploy a dedicated, empty `TrustLogAnchor` contract and prepare an authorized writer wallet funded with test ETH. (Do not share the same contract across two independent databases.)
+
