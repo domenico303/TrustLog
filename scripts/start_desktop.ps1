@@ -41,8 +41,8 @@ try {
     Invoke-Compose build prepare
 
     if (-not $Sepolia) {
-    Write-Host "Ripristino ambiente simulato: eliminazione dei volumi precedenti..." -ForegroundColor Yellow
-    Invoke-Compose down -v
+    Write-Host "Riavvio ambiente simulato: conservazione dei volumi precedenti..." -ForegroundColor Yellow
+    Invoke-Compose down
     }
 
     Invoke-Compose run --rm --no-deps -T prepare

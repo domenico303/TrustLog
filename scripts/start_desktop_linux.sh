@@ -30,8 +30,8 @@ if [[ $NEED_SELINUX_BYPASS -eq 1 ]]; then c+=(-f compose.podman.yaml -f compose.
 
 "${c[@]}" build prepare
 if [[ "$mode" == "simulated" ]]; then
-    echo "Ripristino ambiente simulato: eliminazione dei volumi precedenti..."
-    "${c[@]}" down -v
+    echo "Riavvio ambiente simulato: conservazione dei volumi precedenti..."
+    "${c[@]}" down
 fi
 "${c[@]}" run --rm --no-deps -T prepare
 
