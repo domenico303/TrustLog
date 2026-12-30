@@ -28,6 +28,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.adapters.api.v2_context import V2Components
+from app.application.ports.inbound import VerifyIntegrityPort
 from app.application.ports.v2 import BlockStore
 from app.application.ports.v3 import (
     AuditStore,
@@ -52,7 +53,7 @@ class ChainUnavailable(RuntimeError):
 
 @dataclass(frozen=True)
 class V3AuditComponents:
-    run_audit: RunAudit
+    run_audit: VerifyIntegrityPort
     events: ListEvents
     reports: ReportStore
 

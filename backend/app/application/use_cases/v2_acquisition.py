@@ -23,10 +23,11 @@ from datetime import UTC, datetime
 from typing import Literal
 
 from app.application.ports.v2 import BlockStore, EvidenceService
-from app.domain.v2 import EventV2, GateClosed, ReceiptV2, StoredSubmission, SubmissionV2
+from app.domain.v2 import BlockBundle, EncryptedEvent, EventV2, GateClosed, ReceiptV2, StoredSubmission, SubmissionV2
 
 __all__ = [
     "AcquisitionOutcome",
+    "CloseBlockUseCase",
     "GateClosed",
     "SubmissionConflict",
     "SubmitSubmissionV2",
@@ -82,6 +83,17 @@ def normalize_submission(submission: SubmissionV2) -> SubmissionV2:
     return SubmissionV2(submission.source_id, submission.submission_id, events)
 
 
+class CloseBlockUseCase:
+    """Close the accepted records inside the acquisition transaction."""
+
+    def __init__(self, evidence: EvidenceService, clock: Callable[[], datetime]):
+        self._evidence = evidence
+        self._clock = clock
+
+    def execute(self, block_id: int, prev_hash: bytes, records: tuple[EncryptedEvent, ...]) -> BlockBundle:
+        return self._evidence.close_block(block_id, prev_hash, records, self._clock())
+
+
 class SubmitSubmissionV2:
     """Synchronous V2 acquisition use case."""
 
@@ -93,7 +105,7 @@ class SubmitSubmissionV2:
     ) -> None:
         self._store = store
         self._evidence = evidence
-        self._clock = clock
+        self._close = CloseBlockUseCase(evidence, clock)
 
     def submit(self, submission: SubmissionV2) -> AcquisitionOutcome:
         """Return the outcome only after the transaction has committed.
@@ -118,7 +130,7 @@ class SubmitSubmissionV2:
                     )
                     for position, event in enumerate(submission.events)
                 )
-                bundle = self._evidence.close_block(block_id, prev_hash, records, self._clock())
+                bundle = self._close.execute(block_id, prev_hash, records)
                 outcome = AcquisitionOutcome("created", tx.insert(bundle))
         # The commit succeeded: only now may the receipt leave towards the client.
         if outcome is None:  # pragma: no cover - the context manager swallowed an error

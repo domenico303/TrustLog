@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from fastapi import Request
 
-from app.application.use_cases.v2_acquisition import SubmitSubmissionV2
+from app.application.ports.inbound import RegisterLogPort
 from app.application.use_cases.v2_admin_auth import AdminAuthentication
 from app.application.use_cases.v2_anchor_worker import AnchorWorker, WorkerLoop
 from app.application.use_cases.v2_audit_trail import LoggingAuditTrail
@@ -38,7 +38,7 @@ class CookiePolicy:
 @dataclass
 class V2Components:
     credential: SourceCredential
-    acquisition: SubmitSubmissionV2
+    acquisition: RegisterLogPort
     auth: AdminAuthentication
     console: AdminConsole
     audit: LoggingAuditTrail
